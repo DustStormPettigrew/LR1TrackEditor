@@ -6,8 +6,6 @@
     using Microsoft.Xna.Framework.Graphics;
     using System;
     using System.Collections.Generic;
-    using System.Drawing;
-    using System.Drawing.Imaging;
     using System.Globalization;
     using System.IO;
     using System.Linq;
@@ -97,7 +95,7 @@
                     if (texture.HasColor2C)
                     {
                         material2.hasTransparentColor = true;
-                        material2.transparentColor = System.Drawing.Color.FromArgb(texture.Color2C.R, texture.Color2C.G, texture.Color2C.B);
+                        material2.transparentColor = new Microsoft.Xna.Framework.Color(texture.Color2C.R, texture.Color2C.G, texture.Color2C.B);
                     }
                     if (!texture.IsBitmap)
                     {
@@ -120,78 +118,99 @@
                 return null;
             }
 
-            Bitmap bitmap;
-            Image image;
-            MemoryStream stream;
             BMP bmp = null;
             bool isLegoBitmap = true;
-            try
-            {
-                bmp = new BMP(path);
-            }
-            catch (InvalidDataException)
-            {
-                isLegoBitmap = false;
-            }
+            try { bmp = new BMP(path); }
+            catch (InvalidDataException) { isLegoBitmap = false; }
 
             if (!isLegoBitmap)
             {
-                if (logLoad)
-                {
-                    Utils.WriteLine("Loading Win BMP: " + path, ConsoleColor.DarkMagenta);
-                }
-                bitmap = new Bitmap(path);
+                if (logLoad) Utils.WriteLine("Loading Win BMP: " + path, ConsoleColor.DarkMagenta);
+                Texture2D texture;
+                using (var fs = File.OpenRead(path))
+                    texture = Texture2D.FromStream(gd, fs);
+                // The original code used Rotate180FlipX = vertical flip
+                FlipTextureVertically(texture);
                 if (material.hasTransparentColor)
                 {
-                    bitmap.MakeTransparent(material.transparentColor);
+                    ApplyTransparency(texture, material.transparentColor);
                     material.semitransparent = true;
                 }
-                bitmap.RotateFlip(RotateFlipType.Rotate180FlipX);
-                image = bitmap;
-                stream = new MemoryStream();
-                try
-                {
-                    image.Save(stream, ImageFormat.Png);
-                    return Texture2D.FromStream(gd, stream);
-                }
-                finally
-                {
-                    stream?.Dispose();
-                    image.Dispose();
-                }
+                return texture;
             }
 
-            if (logLoad)
+            if (logLoad) Utils.WriteLine("Loading LR BMP: " + path, ConsoleColor.DarkMagenta);
+            int w = bmp.Width, h = bmp.Height;
+            var pixels = new Microsoft.Xna.Framework.Color[w * h];
+            for (int x = 0; x < w; x++)
             {
-                Utils.WriteLine("Loading LR BMP: " + path, ConsoleColor.DarkMagenta);
-            }
-            bitmap = new Bitmap(bmp.Width, bmp.Height);
-            for (int x = 0; x < bitmap.Width; x++)
-            {
-                for (int y = 0; y < bitmap.Height; y++)
+                for (int y = 0; y < h; y++)
                 {
                     BitmapColor pixel = bmp.GetPixel(x, y);
-                    bitmap.SetPixel(x, (bmp.Height - y) - 1, System.Drawing.Color.FromArgb(pixel.r, pixel.g, pixel.b));
+                    pixels[(h - y - 1) * w + x] = new Microsoft.Xna.Framework.Color(pixel.r, pixel.g, pixel.b);
                 }
             }
-
             if (material.hasTransparentColor)
             {
-                bitmap.MakeTransparent(material.transparentColor);
+                ApplyTransparencyToPixels(pixels, material.transparentColor);
                 material.semitransparent = true;
             }
+            var tex = new Texture2D(gd, w, h);
+            tex.SetData(pixels);
+            return tex;
+        }
 
-            image = bitmap;
-            stream = new MemoryStream();
-            try
+        private static void FlipTextureVertically(Texture2D texture)
+        {
+            var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
+            texture.GetData(pixels);
+            int w = texture.Width, h = texture.Height;
+            for (int y = 0; y < h / 2; y++)
             {
-                image.Save(stream, ImageFormat.Png);
-                return Texture2D.FromStream(gd, stream);
+                int top = y * w;
+                int bot = (h - y - 1) * w;
+                for (int x = 0; x < w; x++)
+                {
+                    var tmp = pixels[top + x];
+                    pixels[top + x] = pixels[bot + x];
+                    pixels[bot + x] = tmp;
+                }
             }
-            finally
+            texture.SetData(pixels);
+        }
+
+        private static void FlipTextureHorizontally(Texture2D texture)
+        {
+            var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
+            texture.GetData(pixels);
+            int w = texture.Width, h = texture.Height;
+            for (int y = 0; y < h; y++)
             {
-                stream?.Dispose();
-                image.Dispose();
+                int row = y * w;
+                for (int x = 0; x < w / 2; x++)
+                {
+                    var tmp = pixels[row + x];
+                    pixels[row + x] = pixels[row + w - x - 1];
+                    pixels[row + w - x - 1] = tmp;
+                }
+            }
+            texture.SetData(pixels);
+        }
+
+        private static void ApplyTransparency(Texture2D texture, Microsoft.Xna.Framework.Color key)
+        {
+            var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
+            texture.GetData(pixels);
+            ApplyTransparencyToPixels(pixels, key);
+            texture.SetData(pixels);
+        }
+
+        private static void ApplyTransparencyToPixels(Microsoft.Xna.Framework.Color[] pixels, Microsoft.Xna.Framework.Color key)
+        {
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                if (pixels[i].R == key.R && pixels[i].G == key.G && pixels[i].B == key.B)
+                    pixels[i] = Microsoft.Xna.Framework.Color.Transparent;
             }
         }
 
@@ -554,6 +573,12 @@
         {
             Utils.WriteLine("Loading EVB: " + evbpath, ConsoleColor.DarkBlue);
             return new EVB(evbpath);
+        }
+
+        public static TRB loadTRB(string trbpath)
+        {
+            Utils.WriteLine("Loading TRB: " + trbpath, ConsoleColor.DarkYellow);
+            return new TRB(trbpath);
         }
 
         /// <summary>
@@ -1301,29 +1326,29 @@
 
         private static IEnumerable<string> GetAdditionalSceneReferences(RAB_Track track)
         {
-            if (!string.IsNullOrWhiteSpace(track.Unknown27))
+            if (!string.IsNullOrWhiteSpace(track.BackgroundScene))
             {
-                yield return track.Unknown27;
+                yield return track.BackgroundScene;
             }
 
-            if (!string.IsNullOrWhiteSpace(track.Unknown34))
+            if (!string.IsNullOrWhiteSpace(track.ProjectedShadowScene))
             {
-                yield return track.Unknown34;
+                yield return track.ProjectedShadowScene;
             }
 
-            if (!string.IsNullOrWhiteSpace(track.Unknown3B))
+            if (!string.IsNullOrWhiteSpace(track.BlendedScene))
             {
-                yield return track.Unknown3B;
+                yield return track.BlendedScene;
             }
 
-            if (!string.IsNullOrWhiteSpace(track.Unknown40))
+            if (!string.IsNullOrWhiteSpace(track.GlobalWdfRef))
             {
-                yield return track.Unknown40;
+                yield return track.GlobalWdfRef;
             }
 
-            if (!string.IsNullOrWhiteSpace(track.Unknown45))
+            if (!string.IsNullOrWhiteSpace(track.LocalWdfRef))
             {
-                yield return track.Unknown45;
+                yield return track.LocalWdfRef;
             }
         }
 
@@ -1348,9 +1373,9 @@
             bool loadTrackCollisionGeometry = Settings.Default.TrackLoadCollisionGeometry;
 
             // Load materials and WDB scene
-            if (track.MaybeTrackScene != null)
+            if (track.TrackScene != null)
             {
-                string wdbPath = ResolveRABPath(dir, track.MaybeTrackScene, ".WDB", ".WDF");
+                string wdbPath = ResolveRABPath(dir, track.TrackScene, ".WDB", ".WDF");
                 if (wdbPath != null)
                 {
                     try
@@ -1393,11 +1418,11 @@
 
             // Load collision geometry
             bool hasCheckpointCollision = track.CheckpointFiles != null && track.CheckpointFiles.Length > 1 && !string.IsNullOrWhiteSpace(track.CheckpointFiles[1]);
-            if (loadTrackCollisionGeometry && (track.MaybeCollisionMeshes != null || hasCheckpointCollision))
+            if (loadTrackCollisionGeometry && (track.CollisionMeshes != null || hasCheckpointCollision))
             {
                 HashSet<string> loadedCollisionPaths = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
                 HashSet<string> loadedCheckpointCollisionPaths = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
-                foreach (string collisionRef in track.MaybeCollisionMeshes ?? Array.Empty<string>())
+                foreach (string collisionRef in track.CollisionMeshes ?? Array.Empty<string>())
                 {
                     try
                     {
@@ -1427,7 +1452,7 @@
                     game.form.CollisionGeometryVisible = true;
                 }
             }
-            else if (!loadTrackCollisionGeometry && track.MaybeCollisionMeshes != null && track.MaybeCollisionMeshes.Length > 0)
+            else if (!loadTrackCollisionGeometry && track.CollisionMeshes != null && track.CollisionMeshes.Length > 0)
             {
                 Utils.WriteLine("Skipping collision geometry load because it is disabled in Options.", ConsoleColor.Yellow);
             }
@@ -1528,6 +1553,44 @@
                 }
             }
 
+            game.environmentTriggerFile = null;
+            game.mainTriggerFile = null;
+            game.currentEnvironmentTriggerPath = string.Empty;
+            game.currentMainTriggerPath = string.Empty;
+            if (track.EnvironmentTriggerFileRef != null)
+            {
+                string environmentTriggerPath = ResolveRABPath(dir, track.EnvironmentTriggerFileRef, ".TRB", ".TRG");
+                if (environmentTriggerPath != null)
+                {
+                    try
+                    {
+                        game.environmentTriggerFile = loadTRB(environmentTriggerPath);
+                        game.currentEnvironmentTriggerPath = environmentTriggerPath;
+                    }
+                    catch (Exception ex)
+                    {
+                        Utils.WriteLine("Failed to load environment TRB: " + ex.Message, ConsoleColor.Red);
+                    }
+                }
+            }
+
+            if (track.MainTriggerFileRef != null)
+            {
+                string mainTriggerPath = ResolveRABPath(dir, track.MainTriggerFileRef, ".TRB", ".TRG");
+                if (mainTriggerPath != null)
+                {
+                    try
+                    {
+                        game.mainTriggerFile = loadTRB(mainTriggerPath);
+                        game.currentMainTriggerPath = mainTriggerPath;
+                    }
+                    catch (Exception ex)
+                    {
+                        Utils.WriteLine("Failed to load main TRB: " + ex.Message, ConsoleColor.Red);
+                    }
+                }
+            }
+
             game.evb = null;
             if (track.EventScriptFile != null)
             {
@@ -1606,6 +1669,7 @@
             }
 
             game.form.refreshRRB();
+            game.form.refreshTRB();
         }
 
         public static WDB loadWDB(GameView game, string wdbpath, bool clearExistingModels = true)
