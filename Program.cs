@@ -1,59 +1,91 @@
-﻿namespace LR1TrackEditor
+namespace LR1TrackEditor
 {
+    using Avalonia;
     using System;
-    using System.Diagnostics;
+    using System.IO;
     using System.Runtime.InteropServices;
-    using System.Windows.Forms;
+    using System.Threading;
 
     internal static class Program
     {
-        private const int SW_HIDE = 0;
-        private const int SW_SHOW = 8;
-
-        [DllImport("kernel32.dll")]
-        private static extern bool AllocConsole();
-
-        [DllImport("kernel32.dll")]
-        private static extern bool FreeConsole();
-
         [STAThread]
         private static void Main(string[] args)
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            if (Settings.Default.NeedsUpdate)
+            {
+                Settings.Default.Upgrade();
+                Settings.Default.NeedsUpdate = false;
+                Settings.Default.Save();
+            }
+
             if (Settings.Default.ShowConsole)
             {
                 AllocConsole();
                 Console.Title = "Console window";
             }
+
+            // Start Avalonia UI on a background thread.
+            Thread avaloniaThread = new Thread(() =>
+            {
+                try
+                {
+                    BuildAvaloniaApp().StartWithClassicDesktopLifetime(Array.Empty<string>());
+                }
+                catch (Exception ex)
+                {
+                    LogStartupException(ex);
+                    throw;
+                }
+            });
+            avaloniaThread.Name = "Avalonia UI";
+            if (OperatingSystem.IsWindows())
+                avaloniaThread.SetApartmentState(ApartmentState.STA);
+            avaloniaThread.IsBackground = true;
+            avaloniaThread.Start();
+
+            // Wait for EditorWindow to be fully initialized before starting the game.
+            EditorWindow window = EditorWindow.WaitForInstance();
+            window.WaitUntilReady();
+            window.WaitUntilGameSurfaceReady();
+
+            bool fullscreen = args.Length > 0 && args[0] == "-fullscreen";
+
             MouseHelper.Install();
-            bool flag = (args.Length > 0) && (args[0] == "-fullscreen");
-            GameView game = new GameView();
+
+            using GameView game = new GameView();
             try
             {
-                FormEditor form = new FormEditor(game);
-                game.setSurface(form.getPCTHandle(), form.getPCTSize(), false);
-                form.Show();
-                if (flag)
+                window.SetGame(game);
+
+                if (fullscreen)
                 {
-                    game.setOriginalSurface();
                     game.IsMouseVisible = false;
                     game.mouselock = true;
                     game.fullscreen = true;
                 }
+
                 game.Run();
             }
             finally
             {
-                if (game is object)
-                {
-                    game.Dispose();
-                }
+                // Signal Avalonia to shut down when the game exits.
+                window.RequestShutdown();
             }
         }
 
-        [DllImport("user32.dll")]
-        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        private static AppBuilder BuildAvaloniaApp()
+            => AppBuilder.Configure<App>()
+                .UsePlatformDetect()
+                .LogToTrace();
+
+        private static void LogStartupException(Exception ex)
+        {
+            string text = ex.ToString();
+            Console.Error.WriteLine(text);
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "track-editor-startup-error.log"), text);
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool AllocConsole();
     }
 }
-

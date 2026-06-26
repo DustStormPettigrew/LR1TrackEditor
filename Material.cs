@@ -16,7 +16,7 @@
         public string textureName = string.Empty;
         public string textureDirectory = string.Empty;
         public bool hasTransparentColor = false;
-        public System.Drawing.Color transparentColor = System.Drawing.Color.Empty;
+        public Microsoft.Xna.Framework.Color transparentColor = Microsoft.Xna.Framework.Color.Transparent;
         public Dictionary<int, Texture2D> animationFrameTextures = new Dictionary<int, Texture2D>();
 
         public Material CloneWithTexture(Texture2D overrideTexture)

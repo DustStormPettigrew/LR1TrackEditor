@@ -92,10 +92,10 @@
                     TDB_Texture texture = tdb.Textures[material.TextureName];
                     material2.textureName = material.TextureName;
                     material2.textureDirectory = directoryName;
-                    if (texture.HasColor2C)
+                    if (texture.HasChromaKey)
                     {
                         material2.hasTransparentColor = true;
-                        material2.transparentColor = new Microsoft.Xna.Framework.Color(texture.Color2C.R, texture.Color2C.G, texture.Color2C.B);
+                        material2.transparentColor = new Microsoft.Xna.Framework.Color(texture.ChromaKey.R, texture.ChromaKey.G, texture.ChromaKey.B);
                     }
                     if (!texture.IsBitmap)
                     {

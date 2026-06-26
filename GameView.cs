@@ -7,12 +7,10 @@
     using Microsoft.Xna.Framework.Input;
     using System;
     using System.Collections.Generic;
-    using System.Drawing;
     using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Runtime.InteropServices;
-    using System.Windows.Forms;
 
     public enum ViewerSelectionType
     {
@@ -24,6 +22,8 @@
 
     public class GameView : Game
     {
+        private const int SW_HIDE = 0;
+        private const int SW_SHOW = 5;
         private readonly GraphicsDeviceManager graphics;
         public BasicEffect basicEffect;
         private BasicEffect backgrnd;
@@ -47,10 +47,13 @@
         public bool doDrawStaticObj = false;
         public bool doDrawAnimObj = false;
         public bool doDrawCollision = false;
+        public bool doDrawCheckpointCollision = true;
         public bool doDrawSPB = true;
         public bool doDrawCPB = true;
         public bool doDrawHZB = true;
         public bool doDrawEMB = true;
+        public bool doDrawEnvironmentTRB = true;
+        public bool doDrawMainTRB = true;
         public LR1TrackEditor.Model loadedmodel = null;
         public string currentGDBfile = "";
         public string currentPWBfile = "";
@@ -71,6 +74,8 @@
         public CPB cpb = null;
         public HZB hzb = null;
         public EVB evb = null;
+        public TRB environmentTriggerFile = null;
+        public TRB mainTriggerFile = null;
         public List<EMB> embs = new List<EMB>();
         public List<LoadedEmitterDefinition> emitterDefinitions = new List<LoadedEmitterDefinition>();
         public List<CollisionModelInstance> collisionModels = new List<CollisionModelInstance>();
@@ -85,12 +90,16 @@
         public List<RRBFile> rrbs = new List<RRBFile>();
         public int editingRRBindex = -1;
         public string gamedir = "";
+        public string currentEnvironmentTriggerPath = "";
+        public string currentMainTriggerPath = "";
         public IntPtr drawsurface = IntPtr.Zero;
-        private IntPtr pctdrawsurface = IntPtr.Zero;
-        private Size pctsize;
-        private Size surfacesize;
-        private readonly Form gameform;
-        public FormEditor form;
+        private IntPtr m_pendingSurface = IntPtr.Zero;
+        private int m_pendingSurfaceWidth;
+        private int m_pendingSurfaceHeight;
+        private bool m_pendingSurfaceReset;
+        private bool m_graphicsReady;
+        private readonly object m_surfaceLock = new object();
+        public EditorWindow form;
         private readonly Dictionary<byte, string> brickcolors;
         public int editmode;
         public List<bool> SelectedBricksColored;
@@ -142,15 +151,40 @@
                 LR1TrackEditor.Settings.Default.NeedsUpdate = false;
                 LR1TrackEditor.Settings.Default.Save();
             }
-            this.gameform = (Form)Control.FromHandle(base.Window.Handle);
             base.IsMouseVisible = true;
             this.graphics = new GraphicsDeviceManager(this);
             base.Content.RootDirectory = "Content";
             this.doTextures = LR1TrackEditor.Settings.Default.doTextures;
             this.doVertexColors = LR1TrackEditor.Settings.Default.doVertexColors;
             this.doDrawSKB = LR1TrackEditor.Settings.Default.doSkybox;
-            this.graphics.PreparingDeviceSettings += new EventHandler<PreparingDeviceSettingsEventArgs>(this.graphics_PreparingDeviceSettings);
-            this.gameform.VisibleChanged += new EventHandler(this.gameform_VisibleChanged);
+            this.graphics.PreparingDeviceSettings += graphics_PreparingDeviceSettings;
+            HideDefaultGameWindow();
+        }
+
+        private void graphics_PreparingDeviceSettings(object sender, PreparingDeviceSettingsEventArgs e)
+        {
+            if (drawsurface == IntPtr.Zero)
+                return;
+
+            e.GraphicsDeviceInformation.PresentationParameters.DeviceWindowHandle = drawsurface;
+            e.GraphicsDeviceInformation.PresentationParameters.BackBufferWidth = Math.Max(1, width);
+            e.GraphicsDeviceInformation.PresentationParameters.BackBufferHeight = Math.Max(1, height);
+        }
+
+        private void HideDefaultGameWindow()
+        {
+            if (!OperatingSystem.IsWindows() || Window?.Handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if (fullscreen)
+            {
+                ShowWindow(Window.Handle, SW_SHOW);
+                return;
+            }
+
+            ShowWindow(Window.Handle, SW_HIDE);
         }
 
         protected override void Draw(GameTime gameTime)
@@ -158,7 +192,7 @@
             LRVector3 position;
             this.basicEffect.World = Matrix.Identity;
             base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
-            Microsoft.Xna.Framework.Color color = new Microsoft.Xna.Framework.Color((int)LR1TrackEditor.Settings.Default.BackgroundColor.R, (int)LR1TrackEditor.Settings.Default.BackgroundColor.G, (int)LR1TrackEditor.Settings.Default.BackgroundColor.B);
+            Microsoft.Xna.Framework.Color color = LR1TrackEditor.Settings.Default.BackgroundXnaColor;
             if ((this.skbmesh != null) && this.doDrawSKB)
             {
                 color = this.skbmesh[0].Color;
@@ -252,29 +286,21 @@
                     index++;
                 }
             }
-            flag = (this.rrbs.Count <= 0) || !this.doDrawRRB;
+            RRBFile[] rrbSnapshot = this.rrbs.ToArray();
+            flag = (rrbSnapshot.Length <= 0) || !this.doDrawRRB;
             if (!flag)
             {
                 this.basicEffect.TextureEnabled = false;
                 this.basicEffect.VertexColorEnabled = true;
-                using (List<RRBFile>.Enumerator enumerator2 = this.rrbs.GetEnumerator())
+                foreach (RRBFile current in rrbSnapshot)
                 {
-                    while (true)
+                    flag = current == null || !current.display;
+                    if (!flag)
                     {
-                        flag = enumerator2.MoveNext();
-                        if (!flag)
+                        foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
                         {
-                            break;
-                        }
-                        RRBFile current = enumerator2.Current;
-                        flag = !current.display;
-                        if (!flag)
-                        {
-                            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
-                            {
-                                pass.Apply();
-                                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, current.points.ToArray(), 0, current.points.Count - 1, VertexPTC.VertexDeclaration);
-                            }
+                            pass.Apply();
+                            base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, current.points.ToArray(), 0, current.points.Count - 1, VertexPTC.VertexDeclaration);
                         }
                     }
                 }
@@ -282,12 +308,13 @@
             if (!(this.wdb is null))
             {
                 this.DrawScene(this.wdb);
-                foreach (WDB extraScene in this.extraWdbScenes)
+                foreach (WDB extraScene in this.extraWdbScenes.ToArray())
                 {
                     this.DrawScene(extraScene);
                 }
             }
-            if (this.collisionModels.Count > 0 && this.doDrawCollision)
+            CollisionModelInstance[] collisionModelSnapshot = this.collisionModels.ToArray();
+            if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision))
             {
                 RasterizerState previousRasterizerState = base.GraphicsDevice.RasterizerState;
                 DepthStencilState previousDepthStencilState = base.GraphicsDevice.DepthStencilState;
@@ -310,8 +337,15 @@
                 };
                 base.GraphicsDevice.RasterizerState = collisionRasterizerState;
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
-                foreach (CollisionModelInstance collisionModel in this.collisionModels)
+                foreach (CollisionModelInstance collisionModel in collisionModelSnapshot)
                 {
+                    bool isCheckpointTrigger = collisionModel?.IsCheckpointTrigger == true;
+                    if ((isCheckpointTrigger && !this.doDrawCheckpointCollision) ||
+                        (!isCheckpointTrigger && !this.doDrawCollision))
+                    {
+                        continue;
+                    }
+
                     Material resolvedCollisionMaterial = collisionModel?.IsCheckpointTrigger == true
                         ? checkpointCollisionMaterial
                         : collisionMaterial;
@@ -431,11 +465,22 @@
                 DrawPositionMarkers(positions, new Microsoft.Xna.Framework.Color(255, 50, 50), 6f);
             }
 
+            if (this.environmentTriggerFile != null && this.doDrawEnvironmentTRB)
+            {
+                DrawPositionMarkers(this.GetTriggerPositions(this.environmentTriggerFile), new Microsoft.Xna.Framework.Color(255, 140, 0), 7f);
+            }
+
+            if (this.mainTriggerFile != null && this.doDrawMainTRB)
+            {
+                DrawPositionMarkers(this.GetTriggerPositions(this.mainTriggerFile), new Microsoft.Xna.Framework.Color(255, 0, 255), 7f);
+            }
+
             // Draw EMB emitter positions and textured billboards when supported.
-            if (this.embs.Count > 0 && this.doDrawEMB)
+            LoadedEmitterDefinition[] emitterDefinitionSnapshot = this.emitterDefinitions.ToArray();
+            if (emitterDefinitionSnapshot.Length > 0 && this.doDrawEMB)
             {
                 List<Vector3> positions = new List<Vector3>();
-                foreach (LoadedEmitterDefinition emitterDefinition in this.emitterDefinitions)
+                foreach (LoadedEmitterDefinition emitterDefinition in emitterDefinitionSnapshot)
                 {
                     if (emitterDefinition?.Source?.Emitters == null)
                     {
@@ -495,6 +540,25 @@
                 pass.Apply();
                 base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, lines.ToArray(), 0, lines.Count / 2, VertexPTC.VertexDeclaration);
             }
+        }
+
+        private List<Vector3> GetTriggerPositions(TRB triggerFile)
+        {
+            List<Vector3> positions = new List<Vector3>();
+            if (triggerFile?.Unknown27 == null)
+            {
+                return positions;
+            }
+
+            foreach (TRB_Unknown27 entry in triggerFile.Unknown27)
+            {
+                if (entry != null && entry.HasVec29)
+                {
+                    positions.Add(entry.Vec29.toXNAVector());
+                }
+            }
+
+            return positions;
         }
 
         private Vector3 GetEmitterAnchorPosition(string emitterName)
@@ -691,30 +755,60 @@
             base.GraphicsDevice.DrawUserIndexedPrimitives<VertexPTC>(PrimitiveType.TriangleList, list.ToArray(), 0, list.Count, indexData, 0, indexData.Length / 3, VertexPTC.VertexDeclaration);
         }
 
-        private void gameform_VisibleChanged(object sender, EventArgs e)
-        {
-            if (!(!this.gameform.Visible || this.fullscreen))
-            {
-                this.gameform.Visible = false;
-            }
-            else if (this.gameform.Visible)
-            {
-                Console.WriteLine(Screen.PrimaryScreen.Bounds.Size);
-                this.gameform.FormBorderStyle = FormBorderStyle.None;
-                this.gameform.Size = Screen.PrimaryScreen.Bounds.Size;
-                this.gameform.Location = Screen.PrimaryScreen.Bounds.Location;
-                this.gameform.TopLevel = true;
-            }
-        }
-
         public GraphicsDeviceManager getGraphics() =>
             this.graphics;
 
-        private void graphics_PreparingDeviceSettings(object sender, PreparingDeviceSettingsEventArgs e)
+        public void SetSurface(IntPtr surfaceHandle, int surfaceWidth, int surfaceHeight, bool reset)
         {
-            e.GraphicsDeviceInformation.PresentationParameters.DeviceWindowHandle = this.drawsurface;
-            e.GraphicsDeviceInformation.PresentationParameters.BackBufferWidth = this.surfacesize.Width;
-            e.GraphicsDeviceInformation.PresentationParameters.BackBufferHeight = this.surfacesize.Height;
+            surfaceWidth = Math.Max(1, surfaceWidth);
+            surfaceHeight = Math.Max(1, surfaceHeight);
+
+            if (!reset || !m_graphicsReady)
+            {
+                drawsurface = surfaceHandle;
+                width = surfaceWidth;
+                height = surfaceHeight;
+                return;
+            }
+
+            lock (m_surfaceLock)
+            {
+                m_pendingSurface = surfaceHandle;
+                m_pendingSurfaceWidth = surfaceWidth;
+                m_pendingSurfaceHeight = surfaceHeight;
+                m_pendingSurfaceReset = true;
+            }
+        }
+
+        private void ApplyPendingSurfaceReset()
+        {
+            IntPtr surfaceHandle;
+            int surfaceWidth;
+            int surfaceHeight;
+
+            lock (m_surfaceLock)
+            {
+                if (!m_pendingSurfaceReset)
+                    return;
+
+                surfaceHandle = m_pendingSurface;
+                surfaceWidth = m_pendingSurfaceWidth;
+                surfaceHeight = m_pendingSurfaceHeight;
+                m_pendingSurfaceReset = false;
+            }
+
+            if (surfaceHandle == IntPtr.Zero || GraphicsDevice == null)
+                return;
+
+            PresentationParameters presentationParameters = GraphicsDevice.PresentationParameters;
+            presentationParameters.DeviceWindowHandle = surfaceHandle;
+            presentationParameters.BackBufferWidth = surfaceWidth;
+            presentationParameters.BackBufferHeight = surfaceHeight;
+            drawsurface = surfaceHandle;
+            width = surfaceWidth;
+            height = surfaceHeight;
+            graphics.GraphicsDevice.Reset(presentationParameters);
+            RefreshProjectionSettings();
         }
 
         protected override void Initialize()
@@ -733,6 +827,8 @@
                 TextureEnabled = false,
                 LightingEnabled = false
             };
+            m_graphicsReady = true;
+            HideDefaultGameWindow();
             base.Initialize();
         }
 
@@ -744,6 +840,7 @@
             Action<KeyValuePair<string, Material>> action3 = null;
             this.form.ClearEdits(null);
             this.ClearTrackData();
+            this.form.refreshTRB();
             DisposeModelBuffers(this.loadedmodel);
             this.loadedmodel = null;
             if (this.gamedir == "")
@@ -871,7 +968,7 @@
                 }
                 if (!keepplacing)
                 {
-                    this.form.BrickplaceStopButton_Click(null, null);
+                    this.form.StopPlacing();
                 }
             }
         }
@@ -884,12 +981,14 @@
                 this.ClearTrackData();
                 this.form.refreshPWB(false);
                 this.form.refreshRRB();
+                this.form.refreshTRB();
                 Loader.loadRAB(this, rabpath);
                 this.track = true;
                 this.form.refreshSKB();
                 this.form.refreshWDB();
                 this.form.PWBToolStripItemChecked = this.pwb != null;
                 this.form.staticObjectsToolStripItemChecked = this.wdb != null;
+                this.form.refreshTRB();
                 this.form.SetTabControlEnabled(true);
                 return;
             }
@@ -1670,10 +1769,10 @@
                 animatedPosition += sampledPosition;
             }
 
-            Quaternion animatedRotation = ToXnaAnimationQuaternion(meta.InitialQuaternion);
+            Quaternion animatedRotation = Quaternion.Identity;
             if (TrySampleAdbRotation(adb, rootPointer, frameTime, logicalFrameCount, playback.Loop, out Quaternion sampledRotation))
             {
-                animatedRotation = Quaternion.Normalize(animatedRotation * sampledRotation);
+                animatedRotation = sampledRotation;
             }
 
             Matrix animationMatrix = Matrix.CreateFromQuaternion(animatedRotation) * Matrix.CreateTranslation(animatedPosition);
@@ -1747,7 +1846,7 @@
                 Matrix deltaTransform = Matrix.Invert(bindWorldTransform) * animatedWorldTransform;
                 if (boneIndex != 0)
                 {
-                    boneTransforms[boneIndex] = animatedWorldTransform * this.GetAnimatedObjectMatrix(entry);
+                    boneTransforms[boneIndex] = deltaTransform * this.GetAnimatedObjectMatrix(entry);
                 }
                 this.LogPlanePropDiagnosticsOnce(
                     entry,
@@ -1991,11 +2090,15 @@
             this.cpb = null;
             this.hzb = null;
             this.evb = null;
+            this.environmentTriggerFile = null;
+            this.mainTriggerFile = null;
             this.skb = null;
             this.skbmesh = null;
             this.embs.Clear();
             this.emitterDefinitions.Clear();
             this.rrbs.Clear();
+            this.currentEnvironmentTriggerPath = string.Empty;
+            this.currentMainTriggerPath = string.Empty;
             this.animationDiagnosticKeys.Clear();
             this.totalElapsedSeconds = 0f;
             foreach (LR1TrackEditor.Model model in this.models.Values)
@@ -2180,62 +2283,33 @@
             }
         }
 
-        public void setOriginalSurface()
-        {
-            this.drawsurface = this.gameform.Handle;
-            this.surfacesize = this.gameform.Size;
-        }
-
-        public void setSurface(IntPtr drawSurface, Size size, bool reset = false)
-        {
-            this.drawsurface = this.pctdrawsurface = drawSurface;
-            this.surfacesize = this.pctsize = size;
-            if (reset)
-            {
-                PresentationParameters presentationParameters = base.GraphicsDevice.PresentationParameters;
-                presentationParameters.DeviceWindowHandle = this.drawsurface;
-                this.width = presentationParameters.BackBufferWidth = this.surfacesize.Width;
-                this.height = presentationParameters.BackBufferHeight = this.surfacesize.Height;
-                this.graphics.GraphicsDevice.Reset(presentationParameters);
-                this.RefreshProjectionSettings();
-            }
-        }
-
         public void ToggleFullscreen()
         {
-            PresentationParameters presentationParameters;
             Console.WriteLine("Toggling fullscreen");
             this.fullscreen = !this.fullscreen;
-            if (!this.fullscreen)
+            this.graphics.IsFullScreen = this.fullscreen;
+            this.graphics.ApplyChanges();
+            this.width = base.GraphicsDevice.Viewport.Width;
+            this.height = base.GraphicsDevice.Viewport.Height;
+            this.RefreshProjectionSettings();
+
+            if (this.fullscreen)
             {
-                presentationParameters = base.GraphicsDevice.PresentationParameters;
-                presentationParameters.DeviceWindowHandle = this.pctdrawsurface;
-                this.width = presentationParameters.BackBufferWidth = this.pctsize.Width;
-                this.height = presentationParameters.BackBufferHeight = this.pctsize.Height;
-                this.graphics.GraphicsDevice.Reset(presentationParameters);
-                this.drawsurface = this.pctdrawsurface;
-                this.mouselock = false;
-                base.IsMouseVisible = true;
-                this.gameform.Hide();
-            }
-            else
-            {
-                this.gameform.Show();
-                presentationParameters = base.GraphicsDevice.PresentationParameters;
-                presentationParameters.DeviceWindowHandle = this.gameform.Handle;
-                this.width = presentationParameters.BackBufferWidth = this.gameform.Size.Width;
-                this.height = presentationParameters.BackBufferHeight = this.gameform.Size.Height;
-                this.graphics.GraphicsDevice.Reset(presentationParameters);
-                this.drawsurface = this.gameform.Handle;
-                MouseHelper.SetPosition(this.drawsurface, this.width / 2, this.height / 2);
+                MouseHelper.SetPosition(IntPtr.Zero, this.width / 2, this.height / 2);
                 base.IsMouseVisible = false;
                 this.mouselock = true;
             }
-            this.RefreshProjectionSettings();
+            else
+            {
+                this.mouselock = false;
+                base.IsMouseVisible = true;
+            }
         }
 
         protected override void Update(GameTime gameTime)
         {
+            HideDefaultGameWindow();
+            ApplyPendingSurfaceReset();
             InputHandler.handleinput(this);
             this.form.updateCameraPosition(this.cameraPosition);
             Vector3 vector = new Vector3((float)(Math.Sin(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)(Math.Cos(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)Math.Sin(3.1415926535897931 * this.Pitch));
@@ -2263,8 +2337,31 @@
             base.Update(gameTime);
         }
 
-        public bool gameFormFocused =>
-            this.gameform.ContainsFocus;
+        public bool gameFormFocused => this.IsActive;
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetParent(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(
+            IntPtr hWnd,
+            IntPtr hWndInsertAfter,
+            int X,
+            int Y,
+            int cx,
+            int cy,
+            uint uFlags);
     }
 }
-

@@ -1,5 +1,6 @@
 ﻿namespace LR1TrackEditor
 {
+    using Avalonia.Threading;
     using LibLR1;
     using LibLR1.Utils;
     using Microsoft.Xna.Framework;
@@ -9,14 +10,11 @@
     using System.IO;
     using System.Linq;
     using System.Runtime.CompilerServices;
-    using System.Runtime.InteropServices;
-    using System.Threading;
-    using System.Windows.Forms;
 
     public static class Utils
     {
         private const float EPSILON = 1E-07f;
-        public static FormEditor form;
+        public static EditorWindow form;
         public static GameView game;
 
         public static float? distanceToTriangle(Ray input)
@@ -189,89 +187,66 @@
             }
         }
 
-        public static void OpenFileDialog(int filterindex)
+        public static void OpenFileDialog(int filterIndex)
         {
-            Func<RRBFile, bool> predicate = null;
-            System.Windows.Forms.OpenFileDialog ofd = new System.Windows.Forms.OpenFileDialog
+            Dispatcher.UIThread.Post(async () =>
             {
-                Filter = "Track Files|*.RAB|3D Objects|*.GDB|Powerups|*.PWB|AI Paths|*.RRB|3D Scenes|*.WDB",
-                FilterIndex = filterindex,
-                Multiselect = false,
-                CheckFileExists = true
-            };
-            game.IsMouseVisible = true;
-            DialogResult result = STAShowDialog(ofd);
-            if (game.mouselock)
+                await EditorWindow.Instance.RequestOpenFileAsync(filterIndex);
+            });
+        }
+
+        public static void LoadFile(string fileName, int filterIndex)
+        {
+            if (fileName.EndsWith("RAB", StringComparison.InvariantCultureIgnoreCase))
             {
-                MouseHelper.SetPosition(game.drawsurface, game.width / 2, game.height / 2);
-                game.IsMouseVisible = false;
+                game.ClearTrackData();
+                game.loadedmodel?.vertexbuffer.Dispose();
+                game.loadedmodel?.indexbuffer.Dispose();
+                game.loadedmodel = null;
+                form.refreshPWB(false);
+                form.refreshRRB();
+                form.ClearEdits(null);
+                Loader.ensureGamedir(game, fileName);
+                Loader.loadRAB(game, fileName);
+                game.track = true;
+                form.refreshSKB();
+                form.refreshWDB();
+                form.PWBToolStripItemChecked = game.pwb != null;
+                form.staticObjectsToolStripItemChecked = game.wdb != null;
+                form.SetTabControlEnabled(true);
             }
-            if (result == DialogResult.OK)
+            else if (fileName.EndsWith("GDB", StringComparison.InvariantCultureIgnoreCase))
             {
-                if (ofd.FileName.EndsWith("RAB", StringComparison.InvariantCultureIgnoreCase))
+                game.pwb = null;
+                form.refreshPWB(false);
+                game.loadModel(fileName);
+            }
+            else if (fileName.EndsWith("PWB", StringComparison.InvariantCultureIgnoreCase))
+            {
+                game.pwb = Loader.loadPWB(game, fileName);
+                if (game.pwb is object)
                 {
-                    game.ClearTrackData();
-                    game.loadedmodel?.vertexbuffer.Dispose();
-                    game.loadedmodel?.indexbuffer.Dispose();
-                    game.loadedmodel = null;
+                    form.PWBToolStripItemChecked = true;
                     form.refreshPWB(false);
-                    form.refreshRRB();
-                    form.ClearEdits(null);
-
-                    // Set up gamedir and core powerup models if not already loaded
-                    Loader.ensureGamedir(game, ofd.FileName);
-
-                    // loadRAB handles everything: materials, WDB (with all GDBs), SKB, PWB, SPB, CPB, HZB, EMB
-                    // The track mesh is a WDB static object, so enable static objects by default
-                    Loader.loadRAB(game, ofd.FileName);
-
-                    game.track = true;
-                    form.refreshSKB();
-                    form.refreshWDB();
-                    form.PWBToolStripItemChecked = game.pwb != null;
-                    form.staticObjectsToolStripItemChecked = game.wdb != null;
-                    form.SetTabControlEnabled(true);
                 }
-                else if (ofd.FileName.EndsWith("GDB", StringComparison.InvariantCultureIgnoreCase))
+            }
+            else if (fileName.EndsWith("RRB", StringComparison.InvariantCultureIgnoreCase))
+            {
+                if (game.rrbs.Any(rrb => rrb.filepath == fileName))
                 {
-                    game.pwb = null;
-                    form.refreshPWB(false);
-                    game.loadModel(ofd.FileName);
-                }
-                else if (ofd.FileName.EndsWith("PWB", StringComparison.InvariantCultureIgnoreCase))
-                {
-                    game.pwb = Loader.loadPWB(game, ofd.FileName);
-                    if (game.pwb is object)
-                    {
-                        form.PWBToolStripItemChecked = true;
-                        form.refreshPWB(false);
-                    }
-                }
-                else if (!ofd.FileName.EndsWith("RRB", StringComparison.InvariantCultureIgnoreCase))
-                {
-                    if (ofd.FileName.EndsWith("WDB", StringComparison.InvariantCultureIgnoreCase))
-                    {
-                        game.wdb = Loader.loadWDB(game, ofd.FileName);
-                        form.staticObjectsToolStripItemChecked = true;
-                        form.refreshWDB();
-                    }
+                    // Already loaded — ignore silently on keyboard shortcut path
                 }
                 else
                 {
-                    if (predicate == null)
-                    {
-                        predicate = rrb => rrb.filepath == ofd.FileName;
-                    }
-                    if (game.rrbs.Where<RRBFile>(predicate).Count<RRBFile>() != 0)
-                    {
-                        System.Windows.Forms.MessageBox.Show("That RRB file is already loaded.", "Notice");
-                    }
-                    else
-                    {
-                        game.rrbs.Add(Loader.loadRRBFile(ofd.FileName));
-                        form.refreshRRB();
-                    }
+                    game.rrbs.Add(Loader.loadRRBFile(fileName));
+                    form.refreshRRB();
                 }
+            }
+            else if (fileName.EndsWith("WDB", StringComparison.InvariantCultureIgnoreCase))
+            {
+                game.wdb = Loader.loadWDB(game, fileName);
+                form.staticObjectsToolStripItemChecked = true;
+                form.refreshWDB();
             }
         }
 
@@ -334,21 +309,6 @@
             return nullable;
         }
 
-        public static DialogResult STAShowDialog(FileDialog dialog)
-        {
-            Console.WriteLine("Opening FileDialog");
-            DialogState state = new DialogState
-            {
-                dialog = dialog
-            };
-            Thread thread = new Thread(new ThreadStart(state.ThreadProcShowDialog));
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
-            Console.WriteLine("DialogResult=" + state.result.ToString());
-            return state.result;
-        }
-
         public static Vector2 toXNAVector(this LRVector2 input) =>
             new Vector2(input.X, input.Y);
 
@@ -377,16 +337,6 @@
             }
         }
 
-        private class DialogState
-        {
-            public DialogResult result;
-            public FileDialog dialog;
-
-            public void ThreadProcShowDialog()
-            {
-                this.result = this.dialog.ShowDialog();
-            }
-        }
     }
 }
 

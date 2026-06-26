@@ -20,7 +20,7 @@
         private static readonly float[] speedSteps = { 0.25f, 0.5f, 1f, 2f, 3f, 5f, 10f, 15f, 20f, 30f };
         private static int speedIndex = 3; // default = 2
         public static float flyspeed = speedSteps[3];
-        public static FormEditor form;
+        public static EditorWindow form;
         private static Point dragstart = new Point();
         private static int dragaxis;
 
@@ -184,7 +184,10 @@
 
         public static void handleinput(GameView game)
         {
-            if (!form.ContainsFocus && !game.gameFormFocused)
+            MouseState state2 = MouseHelper.GetState(game.drawsurface);
+            bool mouseInViewer = game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y);
+            bool viewerInputActive = form.GameSurfaceInputActive || game.mouselock || (mouseInViewer && state2.RightButton == ButtonState.Pressed);
+            if (!viewerInputActive)
             {
                 if (game.mouselock)
                 {
@@ -194,11 +197,10 @@
             }
             else
             {
-                if (!form.TabControlFocused)
+                if (!form.TabControlFocused || game.mouselock || (mouseInViewer && state2.RightButton == ButtonState.Pressed))
                 {
                     RasterizerState state3;
                     KeyboardState state = KeyboardHelper.GetState();
-                    MouseState state2 = MouseHelper.GetState(game.drawsurface);
                     if (game.mouselock)
                     {
                         game.Pitch += ((game.height / 2) - state2.Y) * 0.001f;

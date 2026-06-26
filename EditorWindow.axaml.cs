@@ -1,0 +1,1179 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using LibLR1;
+using LibLR1.Utils;
+using Microsoft.Xna.Framework;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace LR1TrackEditor
+{
+    public partial class EditorWindow : Window
+    {
+        // ── Singleton ────────────────────────────────────────────────────────────
+        private static EditorWindow s_instance;
+        private static readonly ManualResetEventSlim s_instanceCreated = new ManualResetEventSlim(false);
+        public static EditorWindow Instance => s_instance;
+
+        public static EditorWindow CreateInstance()
+        {
+            if (s_instance == null)
+            {
+                s_instance = new EditorWindow();
+                s_instanceCreated.Set();
+            }
+            return s_instance;
+        }
+
+        public static EditorWindow WaitForInstance()
+        {
+            s_instanceCreated.Wait();
+            return s_instance;
+        }
+
+        // ── State ─────────────────────────────────────────────────────────────────
+        private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
+        private GameView m_game;
+        private readonly ManualResetEventSlim m_ready = new ManualResetEventSlim(false);
+        private readonly ManualResetEventSlim m_gameSurfaceReady = new ManualResetEventSlim(false);
+        private bool m_forceClose;
+        private bool m_refreshingSelectionFields;
+        private bool m_updatingDisplayGroupChecks;
+        private readonly List<string> m_edits = new List<string>();
+
+        // SKB gradient colors (stored as Avalonia Color for display)
+        private Avalonia.Media.Color m_color1 = Avalonia.Media.Color.FromRgb(100, 100, 100);
+        private Avalonia.Media.Color m_color2 = Avalonia.Media.Color.FromRgb(100, 100, 100);
+        private Avalonia.Media.Color m_color3 = Avalonia.Media.Color.FromRgb(100, 100, 100);
+
+        // ── Construction ─────────────────────────────────────────────────────────
+        public EditorWindow()
+        {
+            InitializeComponent();
+
+            (int w, int h) = Settings.Default.GetWindowSize();
+            Width = w;
+            Height = h;
+
+            Opened += (_, _) => m_ready.Set();
+            Activated += (_, _) => m_containsFocus = true;
+            Deactivated += (_, _) =>
+            {
+                m_containsFocus = false;
+                m_gameSurfaceInputActive = false;
+            };
+            MainTabControl.GotFocus += (_, _) =>
+            {
+                m_tabControlFocused = true;
+                m_gameSurfaceInputActive = false;
+            };
+            MainTabControl.LostFocus += (_, _) => m_tabControlFocused = false;
+            GameSurface.PointerPressed += (_, _) =>
+            {
+                m_gameSurfaceInputActive = true;
+                m_tabControlFocused = false;
+                GameSurface.Focus();
+            };
+            GameSurface.NativeHandleCreated += (_, _) =>
+            {
+                m_gameSurfaceReady.Set();
+                ConfigureGameSurface(reset: false);
+            };
+            GameSurface.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == BoundsProperty)
+                    ConfigureGameSurface(reset: true);
+            };
+
+            // Populate brick color choices
+            BrickColorComboBox.ItemsSource = new[] { "White", "Red", "Orange", "Yellow", "Green", "Blue", "Purple" };
+
+            // Initialize view toggle state from settings/defaults
+            UpdateViewMenuChecks();
+        }
+
+        public void SetGame(GameView game)
+        {
+            m_game = game;
+            game.form = this;
+            Utils.game = game;
+            InputHandler.form = this;
+            Utils.form = this;
+            ConfigureGameSurface(reset: false);
+            UpdateViewMenuChecks();
+        }
+
+        public void WaitUntilReady() => m_ready.Wait();
+        public void WaitUntilGameSurfaceReady()
+        {
+            if (GameSurface.NativeHandle != IntPtr.Zero)
+                return;
+
+            m_gameSurfaceReady.Wait();
+        }
+
+        public void RequestShutdown()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                m_forceClose = true;
+                Close();
+            });
+        }
+
+        // ── Focus properties (called from MonoGame thread) ────────────────────────
+        // volatile bools updated on UI thread; safe to read from MonoGame thread.
+        private volatile bool m_containsFocus;
+        private volatile bool m_tabControlFocused;
+        private volatile bool m_gameSurfaceInputActive;
+
+        public bool ContainsFocus => m_containsFocus;
+        public bool TabControlFocused => m_tabControlFocused;
+        public bool GameSurfaceInputActive => m_containsFocus && m_gameSurfaceInputActive && !m_tabControlFocused;
+
+        private void ConfigureGameSurface(bool reset)
+        {
+            if (m_game == null || GameSurface.NativeHandle == IntPtr.Zero)
+                return;
+
+            int width = Math.Max(1, (int)GameSurface.Bounds.Width);
+            int height = Math.Max(1, (int)GameSurface.Bounds.Height);
+            m_game.SetSurface(GameSurface.NativeHandle, width, height, reset);
+        }
+
+        // ── View toggle state ────────────────────────────────────────────────────
+        public bool IsSkyboxChecked { get; private set; } = true;
+        public bool IsTexturesChecked { get; private set; } = true;
+        public bool IsVertexColorsChecked { get; private set; } = true;
+        public bool IsPowerupsChecked { get; private set; } = true;
+        public bool IsAIPathsChecked { get; private set; } = true;
+        public bool IsStaticObjectsChecked { get; private set; } = false;
+        public bool IsAnimatedObjectsChecked { get; private set; } = false;
+        public bool IsCollisionChecked { get; private set; } = false;
+        public bool IsCheckpointMeshesChecked { get; private set; } = true;
+        public bool IsStartPositionsChecked { get; private set; } = true;
+        public bool IsCheckpointsChecked { get; private set; } = true;
+        public bool IsHazardsChecked { get; private set; } = true;
+        public bool IsEmittersChecked { get; private set; } = true;
+
+        private void UpdateViewMenuChecks()
+        {
+            if (m_game != null)
+            {
+                IsSkyboxChecked = m_game.doDrawSKB;
+                IsTexturesChecked = m_game.doTextures;
+                IsVertexColorsChecked = m_game.doVertexColors;
+                IsPowerupsChecked = m_game.doDrawPWB;
+                IsAIPathsChecked = m_game.doDrawRRB;
+                IsStaticObjectsChecked = m_game.doDrawStaticObj;
+                IsAnimatedObjectsChecked = m_game.doDrawAnimObj;
+                IsCollisionChecked = m_game.doDrawCollision;
+                IsCheckpointMeshesChecked = m_game.doDrawCheckpointCollision;
+                IsStartPositionsChecked = m_game.doDrawSPB;
+                IsCheckpointsChecked = m_game.doDrawCPB;
+                IsHazardsChecked = m_game.doDrawHZB;
+                IsEmittersChecked = m_game.doDrawEMB;
+            }
+
+            MenuSkybox.IsChecked = IsSkyboxChecked;
+            MenuTextures.IsChecked = IsTexturesChecked;
+            MenuVertexColors.IsChecked = IsVertexColorsChecked;
+            MenuPowerups.IsChecked = IsPowerupsChecked;
+            MenuAIPaths.IsChecked = IsAIPathsChecked;
+            MenuStaticObjects.IsChecked = IsStaticObjectsChecked;
+            MenuAnimatedObjects.IsChecked = IsAnimatedObjectsChecked;
+            MenuCollision.IsChecked = IsCollisionChecked;
+            MenuStartPositions.IsChecked = IsStartPositionsChecked;
+            MenuCheckpoints.IsChecked = IsCheckpointsChecked;
+            MenuHazards.IsChecked = IsHazardsChecked;
+            MenuEmitters.IsChecked = IsEmittersChecked;
+            SkyboxCollisionCheckbox.IsChecked = IsCollisionChecked;
+
+            SyncDisplayGroupChecks();
+        }
+
+        private void SyncDisplayGroupChecks()
+        {
+            m_updatingDisplayGroupChecks = true;
+            try
+            {
+                GeneralAIPathsCheckBox.IsChecked = IsAIPathsChecked;
+                GeneralEmittersCheckBox.IsChecked = IsEmittersChecked;
+                GeneralCollisionCheckBox.IsChecked = IsCollisionChecked;
+                GeneralCheckpointMeshesCheckBox.IsChecked = IsCheckpointMeshesChecked;
+                GeneralPowerupBricksCheckBox.IsChecked = IsPowerupsChecked;
+            }
+            finally
+            {
+                m_updatingDisplayGroupChecks = false;
+            }
+        }
+
+        // ── Properties needed by Utils/InputHandler ───────────────────────────────
+        public bool PWBToolStripItemChecked
+        {
+            get => IsPowerupsChecked;
+            set
+            {
+                IsPowerupsChecked = value;
+                if (m_game != null) m_game.doDrawPWB = value;
+                SyncDisplayGroupChecks();
+            }
+        }
+
+        public bool staticObjectsToolStripItemChecked
+        {
+            get => IsStaticObjectsChecked;
+            set
+            {
+                IsStaticObjectsChecked = value;
+                if (m_game != null) m_game.doDrawStaticObj = value;
+            }
+        }
+
+        public bool animatedObjectsToolStripItemChecked
+        {
+            get => IsAnimatedObjectsChecked;
+            set
+            {
+                IsAnimatedObjectsChecked = value;
+                if (m_game != null) m_game.doDrawAnimObj = value;
+            }
+        }
+
+        public bool CollisionGeometryVisible
+        {
+            get => IsCollisionChecked;
+            set
+            {
+                IsCollisionChecked = value;
+                if (m_game != null) m_game.doDrawCollision = value;
+                SyncDisplayGroupChecks();
+            }
+        }
+
+        // ── Methods called from game thread → must dispatch to UI thread ──────────
+        public void updateCameraPosition(Microsoft.Xna.Framework.Vector3 position)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                CameraPositionLabel.Text = string.Format(Ci, "Camera: {0:F1}, {1:F1}, {2:F1}", position.X, position.Y, position.Z);
+                CameraSpeedLabel.Text = string.Format(Ci, "Speed: {0:F2}", InputHandler.flyspeed);
+            });
+        }
+
+        public void doTexturesChanged(bool value)
+        {
+            IsTexturesChecked = value;
+        }
+
+        public void doVertexColorsChanged(bool value)
+        {
+            IsVertexColorsChecked = value;
+        }
+
+        public void MarkPwbEdited()
+        {
+            if (!m_edits.Contains("PWB"))
+                m_edits.Add("PWB");
+        }
+
+        public void ClearEdits(string format = null)
+        {
+            if (format == null)
+                m_edits.Clear();
+            else
+                m_edits.Remove(format);
+        }
+
+        public void SetTabControlEnabled(bool value)
+        {
+            Dispatcher.UIThread.Post(() => MainTabControl.IsEnabled = value);
+        }
+
+        public void refreshPWB(bool reselect = false)
+        {
+            Dispatcher.UIThread.Post(() => RefreshPWBCore(reselect));
+        }
+
+        private void RefreshPWBCore(bool reselect)
+        {
+            if (m_game == null) return;
+
+            var prevSelected = reselect
+                ? PWBListBox.SelectedItems?.Cast<Brick>().ToList()
+                : null;
+
+            PWBListBox.ItemsSource = null;
+            var items = new List<Brick>();
+
+            if (m_game.pwb == null)
+            {
+                PWBListBox.IsEnabled = false;
+                PWBListBox.ItemsSource = new[] { new Brick { Color = "No PWB Loaded", Position = new LRVector3() } };
+                return;
+            }
+
+            PWBListBox.IsEnabled = true;
+            foreach (var b in m_game.pwb.ColorBricks.Select((cb, i) => new Brick { Position = cb.Position, colored = true, Color = BrickFromColorByte(cb.Color), index = i }))
+                items.Add(b);
+            foreach (var b in m_game.pwb.WhiteBricks.Select((wb, i) => new Brick { Position = wb.Position, colored = false, Color = "White", index = i }))
+                items.Add(b);
+
+            PWBListBox.ItemsSource = items;
+
+            if (reselect && prevSelected != null)
+            {
+                foreach (var brick in items)
+                {
+                    if (prevSelected.Any(p => p.index == brick.index && p.colored == brick.colored))
+                        PWBListBox.SelectedItems.Add(brick);
+                }
+            }
+        }
+
+        private static string BrickFromColorByte(byte colorByte) => colorByte switch
+        {
+            0x2a => "Red",
+            0x2c => "Yellow",
+            0x2d => "Green",
+            0x2b => "Blue",
+            _ => "White"
+        };
+
+        public void refreshRRB()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null) return;
+                RRBListView.ItemsSource = m_game.rrbs
+                    .Select((rrb, i) => new RrbEntry { Index = i, Name = rrb.getname(), Display = rrb.display, Color = rrb.color })
+                    .ToList();
+            });
+        }
+
+        public void refreshSKB()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game?.skb == null) return;
+                SkyboxSelector.ItemsSource = null;
+                DefaultSkyboxSelector.ItemsSource = null;
+                var keys = m_game.skb.Gradients.Keys.ToList();
+                SkyboxSelector.ItemsSource = keys;
+                DefaultSkyboxSelector.ItemsSource = keys;
+                string def = m_game.skb.Default;
+                DefaultSkyboxSelector.SelectedItem = def;
+                SkyboxSelector.SelectedItem = def;
+                LoadGradient(m_game.skb.Gradients[def]);
+                SkyboxFloatCheckbox.IsChecked = m_game.skb.Unknownfloat.HasValue;
+                if (m_game.skb.Unknownfloat.HasValue)
+                    SkyboxFloatBox.Text = m_game.skb.Unknownfloat.Value.ToString(Ci);
+            });
+        }
+
+        public void refreshWDB()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null) return;
+                refreshStaticObjects();
+                m_game.RebuildAnimatedObjects();
+                int animCount = m_game.GetAnimatedSceneModelCount();
+                if (animCount > 0) animatedObjectsToolStripItemChecked = true;
+
+                AnimatedObjectListBox.ItemsSource = m_game.animatedObjects
+                    .OrderBy(e => e.SceneName, StringComparer.InvariantCultureIgnoreCase)
+                    .ThenBy(e => e.ObjectName, StringComparer.InvariantCultureIgnoreCase)
+                    .ToList();
+
+                AnimatedObjectAnimationComboBox.IsEnabled = false;
+                AnimatedObjectRunButton.IsEnabled = false;
+
+                if (m_game.animatedObjects.Count == 0)
+                {
+                    AnimatedObjectStatusLabel.Text = animCount > 0
+                        ? animCount.ToString(Ci) + " animated scene models loaded. No resolvable animation data matched."
+                        : "No animated scene models loaded.";
+                    return;
+                }
+                AnimatedObjectStatusLabel.Text =
+                    m_game.animatedObjects.Count.ToString(Ci) + " animatable objects loaded.\n" +
+                    animCount.ToString(Ci) + " animated scene models visible.";
+                if (AnimatedObjectListBox.ItemCount > 0)
+                    AnimatedObjectListBox.SelectedIndex = 0;
+            });
+        }
+
+        public void refreshStaticObjects()
+        {
+            if (m_game == null) return;
+            var items = new List<string>();
+            var scenes = new List<WDB>();
+            if (m_game.wdb != null) scenes.Add(m_game.wdb);
+            scenes.AddRange(m_game.extraWdbScenes.Where(s => s != null));
+
+            foreach (WDB scene in scenes)
+            {
+                string scenePath = m_game.scenePaths.ContainsKey(scene) ? m_game.scenePaths[scene] : "";
+                string sceneName = string.IsNullOrWhiteSpace(scenePath) ? "Scene" : Path.GetFileNameWithoutExtension(scenePath);
+                foreach (var kv in scene.StaticModels.OrderBy(x => x.Key, StringComparer.InvariantCultureIgnoreCase))
+                {
+                    string modelName = "<none>";
+                    if (kv.Value?.ModelRef != null && kv.Value.ModelRef.IndexGDB >= 0 && kv.Value.ModelRef.IndexGDB < scene.GDBs.Length)
+                        modelName = scene.GDBs[kv.Value.ModelRef.IndexGDB];
+                    items.Add(sceneName + " :: " + kv.Key + " [" + modelName + "]");
+                }
+                foreach (var kv in scene.BDBModels.OrderBy(x => x.Key, StringComparer.InvariantCultureIgnoreCase))
+                {
+                    string modelName = "<none>";
+                    if (kv.Value?.ModelRef != null && kv.Value.ModelRef.IndexGDB >= 0 && kv.Value.ModelRef.IndexGDB < scene.GDBs.Length)
+                        modelName = scene.GDBs[kv.Value.ModelRef.IndexGDB];
+                    items.Add(sceneName + " :: " + kv.Key + " [" + modelName + "]");
+                }
+            }
+            StaticObjectListBox.ItemsSource = items;
+            StaticObjectStatusLabel.Text = items.Count == 0 ? "No static objects loaded." : items.Count.ToString(Ci) + " static objects loaded.";
+        }
+
+        public void refreshTRB()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null) return;
+                TriggerEnvironmentCheckBox.IsChecked = m_game.doDrawEnvironmentTRB;
+                TriggerMainCheckBox.IsChecked = m_game.doDrawMainTRB;
+                TriggerEnvironmentCheckBox.IsEnabled = m_game.environmentTriggerFile != null;
+                TriggerMainCheckBox.IsEnabled = m_game.mainTriggerFile != null;
+                TriggerEnvironmentStatusLabel.Text = m_game.environmentTriggerFile != null
+                    ? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentEnvironmentTriggerPath) ? "<unknown>" : Path.GetFileName(m_game.currentEnvironmentTriggerPath))
+                    : "No environment trigger loaded.";
+                TriggerMainStatusLabel.Text = m_game.mainTriggerFile != null
+                    ? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentMainTriggerPath) ? "<unknown>" : Path.GetFileName(m_game.currentMainTriggerPath))
+                    : "No main trigger loaded.";
+            });
+        }
+
+        public void SelectBricks(int[] indices, bool[] colored)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game?.pwb == null) return;
+                PWBListBox.UnselectAll();
+                var items = (PWBListBox.ItemsSource as IList<Brick>) ?? new List<Brick>();
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    int listIndex = indices[i];
+                    if (!colored[i])
+                        listIndex += m_game.pwb.ColorBricks.Count;
+                    if (listIndex >= 0 && listIndex < items.Count)
+                        PWBListBox.SelectedItems.Add(items[listIndex]);
+                }
+            });
+        }
+
+        public void DeselectBricks()
+        {
+            Dispatcher.UIThread.Post(() => PWBListBox.UnselectAll());
+        }
+
+        public void DeleteSelectedBricks()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game?.pwb == null) return;
+                var selected = PWBListBox.SelectedItems.Cast<Brick>().ToList();
+                int colorOffset = 0, whiteOffset = 0;
+                m_game.SelectedBrickIndices.Clear();
+                foreach (var brick in selected)
+                {
+                    if (brick.colored)
+                    {
+                        m_game.pwb.ColorBricks.RemoveAt(brick.index - colorOffset);
+                        colorOffset++;
+                    }
+                    else
+                    {
+                        m_game.pwb.WhiteBricks.RemoveAt(brick.index - whiteOffset);
+                        whiteOffset++;
+                    }
+                }
+                RefreshPWBCore(false);
+                if (!m_edits.Contains("PWB")) m_edits.Add("PWB");
+            });
+        }
+
+        public void RefreshSelectedBrickFields()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                m_refreshingSelectionFields = true;
+                var sel = PWBListBox.SelectedItems?.Cast<Brick>().ToList() ?? new List<Brick>();
+                try
+                {
+                    if (sel.Count == 1)
+                    {
+                        var b = sel[0];
+                        BrickColorComboBox.SelectedItem = b.Color;
+                        BrickXtextBox.Text = b.Position.X.ToString(Ci);
+                        BrickYtextBox.Text = b.Position.Y.ToString(Ci);
+                        BrickZtextBox.Text = b.Position.Z.ToString(Ci);
+                    }
+                    else if (sel.Count == 0)
+                    {
+                        BrickColorComboBox.SelectedIndex = -1;
+                        BrickXtextBox.Text = BrickYtextBox.Text = BrickZtextBox.Text = "";
+                    }
+                    else
+                    {
+                        BrickXtextBox.Text = BrickYtextBox.Text = BrickZtextBox.Text = "";
+                        bool sameColor = sel.Select(b => b.Color).Distinct().Count() == 1;
+                        BrickColorComboBox.SelectedItem = sameColor ? sel[0].Color : null;
+                    }
+                }
+                finally
+                {
+                    m_refreshingSelectionFields = false;
+                }
+            });
+        }
+
+        // ── OpenWarning — synchronous for no-edit case, async otherwise ───────────
+        public bool OpenWarning()
+        {
+            if (m_edits.Count == 0) return true;
+            // Can't block MonoGame thread; schedule dialog and return false.
+            // The dialog will call the opener if confirmed.
+            return false;
+        }
+
+        // Called when the user explicitly requests to open (via menu on Avalonia thread)
+        private async Task OpenWithWarningAsync(int filterIndex)
+        {
+            if (m_edits.Count > 0)
+            {
+                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", m_edits) + "\nDiscard and load anyway?");
+                if (!ok) return;
+            }
+            await RequestOpenFileAsync(filterIndex);
+        }
+
+        public void ApplyRuntimeSettings()
+        {
+            m_game?.RefreshProjectionSettings();
+        }
+
+        // ── File dialogs (Avalonia StorageProvider) ──────────────────────────────
+        public async Task<string> RequestOpenFileAsync(int filterIndex)
+        {
+            var topLevel = TopLevel.GetTopLevel(this);
+            if (topLevel == null) return null;
+
+            var filters = BuildOpenFilters(filterIndex);
+            var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Open File",
+                FileTypeFilter = filters,
+                AllowMultiple = false
+            });
+
+            if (files.Count == 0) return null;
+            string path = files[0].TryGetLocalPath();
+            if (path == null) return null;
+
+            await Task.Run(() => Utils.LoadFile(path, filterIndex));
+            return path;
+        }
+
+        public async Task<string> RequestSaveFileAsync(string filter, string defaultName)
+        {
+            var topLevel = TopLevel.GetTopLevel(this);
+            if (topLevel == null) return null;
+
+            var filterParts = filter.Split('|');
+            var fileType = filterParts.Length >= 2
+                ? new FilePickerFileType(filterParts[0]) { Patterns = filterParts[1].Split(';') }
+                : new FilePickerFileType("Files") { Patterns = new[] { "*.*" } };
+
+            var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save File",
+                SuggestedFileName = defaultName,
+                FileTypeChoices = new[] { fileType }
+            });
+
+            return file?.TryGetLocalPath();
+        }
+
+        private static FilePickerFileType[] BuildOpenFilters(int filterIndex)
+        {
+            var all = new FilePickerFileType("Track Files") { Patterns = new[] { "*.RAB", "*.GDB", "*.PWB", "*.RRB", "*.WDB" } };
+            return filterIndex switch
+            {
+                1 => new[] { new FilePickerFileType("Track Files") { Patterns = new[] { "*.RAB" } }, all },
+                2 => new[] { new FilePickerFileType("3D Objects") { Patterns = new[] { "*.GDB" } }, all },
+                3 => new[] { new FilePickerFileType("AI Paths") { Patterns = new[] { "*.RRB" } }, all },
+                4 => new[] { new FilePickerFileType("3D Scenes") { Patterns = new[] { "*.WDB" } }, all },
+                _ => new[] { all }
+            };
+        }
+
+        // ── Menu event handlers ───────────────────────────────────────────────────
+        private async void MenuOpen_Click(object sender, RoutedEventArgs e)
+        {
+            await OpenWithWarningAsync(1);
+        }
+
+        private void MenuReload_Click(object sender, RoutedEventArgs e)
+        {
+            m_game?.Reload();
+        }
+
+        private async void MenuSaveSkybox_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.skb == null) { await ShowMessageAsync("Error", "No SKB loaded."); return; }
+            if (!string.IsNullOrWhiteSpace(m_game.currentGDBfile))
+            {
+                string skbPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(m_game.currentGDBfile), "BACKGRND.SKB");
+                m_game.skb.Save(skbPath);
+                m_edits.Remove("SKB");
+            }
+            else
+            {
+                string path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
+                if (path != null) { m_game.skb.Save(path); m_edits.Remove("SKB"); }
+            }
+        }
+
+        private async void MenuSaveSkyboxAs_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.skb == null) return;
+            string path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
+            if (path != null) { m_game.skb.Save(path); m_edits.Remove("SKB"); }
+        }
+
+        private async void MenuSavePowerups_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.pwb == null) { await ShowMessageAsync("Error", "No PWB loaded."); return; }
+            if (!string.IsNullOrWhiteSpace(m_game.currentPWBfile))
+            {
+                m_game.pwb.Save(m_game.currentPWBfile);
+                m_edits.Remove("PWB");
+            }
+            else
+            {
+                string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
+                if (path != null)
+                {
+                    m_game.pwb.Save(path);
+                    m_game.currentPWBfile = path;
+                    m_edits.Remove("PWB");
+                }
+            }
+        }
+
+        private async void MenuSavePowerupsAs_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.pwb == null) return;
+            string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
+            if (path != null)
+            {
+                m_game.pwb.Save(path);
+                m_game.currentPWBfile = path;
+                m_edits.Remove("PWB");
+            }
+        }
+
+        private void MenuSaveObjects_Click(object sender, RoutedEventArgs e) { }
+        private void MenuSaveObjectsAs_Click(object sender, RoutedEventArgs e) { }
+
+        private void MenuExit_Click(object sender, RoutedEventArgs e)
+        {
+            Close();
+        }
+
+        private void MenuViewToggle_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game == null || sender is not MenuItem mi) return;
+            bool newValue = !((mi.IsChecked));
+            mi.IsChecked = newValue;
+
+            if (mi == MenuSkybox) { m_game.doDrawSKB = newValue; IsSkyboxChecked = newValue; }
+            else if (mi == MenuTextures) { m_game.doTextures = newValue; IsTexturesChecked = newValue; }
+            else if (mi == MenuVertexColors) { m_game.doVertexColors = newValue; IsVertexColorsChecked = newValue; }
+            else if (mi == MenuPowerups) { m_game.doDrawPWB = newValue; IsPowerupsChecked = newValue; }
+            else if (mi == MenuAIPaths) { m_game.doDrawRRB = newValue; IsAIPathsChecked = newValue; }
+            else if (mi == MenuStaticObjects) { m_game.doDrawStaticObj = newValue; IsStaticObjectsChecked = newValue; }
+            else if (mi == MenuAnimatedObjects) { m_game.doDrawAnimObj = newValue; IsAnimatedObjectsChecked = newValue; }
+            else if (mi == MenuCollision) { m_game.doDrawCollision = newValue; IsCollisionChecked = newValue; SkyboxCollisionCheckbox.IsChecked = newValue; }
+            else if (mi == MenuStartPositions) { m_game.doDrawSPB = newValue; IsStartPositionsChecked = newValue; }
+            else if (mi == MenuCheckpoints) { m_game.doDrawCPB = newValue; IsCheckpointsChecked = newValue; }
+            else if (mi == MenuHazards) { m_game.doDrawHZB = newValue; IsHazardsChecked = newValue; }
+            else if (mi == MenuEmitters) { m_game.doDrawEMB = newValue; IsEmittersChecked = newValue; }
+            SyncDisplayGroupChecks();
+        }
+
+        private async void MenuOptions_Click(object sender, RoutedEventArgs e)
+        {
+            var opts = new OptionsWindow(this, m_game);
+            await opts.ShowDialog(this);
+        }
+
+        private async void MenuAbout_Click(object sender, RoutedEventArgs e)
+        {
+            var about = new AboutWindow();
+            await about.ShowDialog(this);
+        }
+
+        // ── Lock mouse button ────────────────────────────────────────────────────
+        private void LockMouse_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game == null) return;
+            m_game.IsMouseVisible = false;
+            MouseHelper.SetPosition(m_game.drawsurface, m_game.width / 2, m_game.height / 2);
+            m_game.mouselock = true;
+        }
+
+        // ── SKB tab handlers ──────────────────────────────────────────────────────
+        private void LoadGradient(SKB_Gradient grad)
+        {
+            m_color1 = Avalonia.Media.Color.FromRgb(grad.Color3.R, grad.Color3.G, grad.Color3.B);
+            m_color2 = Avalonia.Media.Color.FromRgb(grad.Color2.R, grad.Color2.G, grad.Color2.B);
+            m_color3 = Avalonia.Media.Color.FromRgb(grad.Color1.R, grad.Color1.G, grad.Color1.B);
+            ApplyColorToBox(Color1Box, Color1BoxR, Color1BoxG, Color1BoxB, m_color1);
+            ApplyColorToBox(Color2Box, Color2BoxR, Color2BoxG, Color2BoxB, m_color2);
+            ApplyColorToBox(Color3Box, Color3BoxR, Color3BoxG, Color3BoxB, m_color3);
+            if (grad.UnknownInt.HasValue) { SkyboxIntCheckbox.IsChecked = true; SkyboxIntBox.Text = grad.UnknownInt.Value.ToString(); }
+            else { SkyboxIntCheckbox.IsChecked = false; }
+        }
+
+        private static void ApplyColorToBox(Border box, TextBox r, TextBox g, TextBox b, Avalonia.Media.Color c)
+        {
+            box.Background = new SolidColorBrush(c);
+            r.Text = c.R.ToString();
+            g.Text = c.G.ToString();
+            b.Text = c.B.ToString();
+        }
+
+        private void ColorBox_Click(object sender, PointerPressedEventArgs e)
+        {
+            // Color picking not available without a color picker package;
+            // rely on text box entry instead.
+        }
+
+        private void ColorTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (sender is not TextBox tb) return;
+            string tag = tb.Tag?.ToString() ?? "";
+            if (!byte.TryParse(tb.Text, out byte val)) { val = 100; tb.Text = "100"; }
+
+            if (tag.StartsWith("1")) UpdateColorFromBoxes(1);
+            else if (tag.StartsWith("2")) UpdateColorFromBoxes(2);
+            else if (tag.StartsWith("3")) UpdateColorFromBoxes(3);
+        }
+
+        private void UpdateColorFromBoxes(int row)
+        {
+            byte.TryParse(row == 1 ? Color1BoxR.Text : row == 2 ? Color2BoxR.Text : Color3BoxR.Text, out byte r);
+            byte.TryParse(row == 1 ? Color1BoxG.Text : row == 2 ? Color2BoxG.Text : Color3BoxG.Text, out byte g);
+            byte.TryParse(row == 1 ? Color1BoxB.Text : row == 2 ? Color2BoxB.Text : Color3BoxB.Text, out byte b);
+            var color = Avalonia.Media.Color.FromRgb(r, g, b);
+            if (row == 1) { m_color1 = color; Color1Box.Background = new SolidColorBrush(color); }
+            else if (row == 2) { m_color2 = color; Color2Box.Background = new SolidColorBrush(color); }
+            else { m_color3 = color; Color3Box.Background = new SolidColorBrush(color); }
+        }
+
+        private void SkyboxCollision_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (m_game == null) return;
+            bool val = SkyboxCollisionCheckbox.IsChecked == true;
+            m_game.doDrawCollision = val;
+            IsCollisionChecked = val;
+            MenuCollision.IsChecked = val;
+            SyncDisplayGroupChecks();
+        }
+
+        private void GeneralDisplayGroup_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (m_updatingDisplayGroupChecks || m_game == null)
+            {
+                return;
+            }
+
+            if (sender == GeneralAIPathsCheckBox)
+            {
+                bool value = GeneralAIPathsCheckBox.IsChecked == true;
+                m_game.doDrawRRB = value;
+                IsAIPathsChecked = value;
+                MenuAIPaths.IsChecked = value;
+            }
+            else if (sender == GeneralEmittersCheckBox)
+            {
+                bool value = GeneralEmittersCheckBox.IsChecked == true;
+                m_game.doDrawEMB = value;
+                IsEmittersChecked = value;
+                MenuEmitters.IsChecked = value;
+            }
+            else if (sender == GeneralCollisionCheckBox)
+            {
+                bool value = GeneralCollisionCheckBox.IsChecked == true;
+                m_game.doDrawCollision = value;
+                IsCollisionChecked = value;
+                MenuCollision.IsChecked = value;
+                SkyboxCollisionCheckbox.IsChecked = value;
+            }
+            else if (sender == GeneralCheckpointMeshesCheckBox)
+            {
+                bool value = GeneralCheckpointMeshesCheckBox.IsChecked == true;
+                m_game.doDrawCheckpointCollision = value;
+                IsCheckpointMeshesChecked = value;
+            }
+            else if (sender == GeneralPowerupBricksCheckBox)
+            {
+                bool value = GeneralPowerupBricksCheckBox.IsChecked == true;
+                m_game.doDrawPWB = value;
+                IsPowerupsChecked = value;
+                MenuPowerups.IsChecked = value;
+            }
+
+            SyncDisplayGroupChecks();
+        }
+
+        private async void SkyboxApply_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.skb == null) { await ShowMessageAsync("Error", "No SKB loaded."); return; }
+
+            var grad = new SKB_Gradient
+            {
+                Color3 = new LRColor(m_color1.R, m_color1.G, m_color1.B, m_color1.A),
+                Color2 = new LRColor(m_color2.R, m_color2.G, m_color2.B, m_color2.A),
+                Color1 = new LRColor(m_color3.R, m_color3.G, m_color3.B, m_color3.A)
+            };
+            if (SkyboxIntCheckbox.IsChecked == true)
+            {
+                if (int.TryParse(SkyboxIntBox.Text, out int intVal))
+                    grad.UnknownInt = intVal;
+                else { await ShowMessageAsync("Error", "Invalid int value."); return; }
+            }
+
+            string selectedKey = SkyboxSelector.SelectedItem?.ToString();
+            if (selectedKey != null)
+                m_game.skb.Gradients[selectedKey] = grad;
+            m_game.skb.Default = DefaultSkyboxSelector.SelectedItem?.ToString() ?? m_game.skb.Default;
+            var defGrad = m_game.skb.Gradients[m_game.skb.Default];
+            m_game.skbmesh = Utils.GenerateSKBMesh(
+                new Microsoft.Xna.Framework.Color(defGrad.Color1.R, defGrad.Color1.G, defGrad.Color1.B),
+                new Microsoft.Xna.Framework.Color(defGrad.Color2.R, defGrad.Color2.G, defGrad.Color2.B),
+                new Microsoft.Xna.Framework.Color(defGrad.Color3.R, defGrad.Color3.G, defGrad.Color3.B));
+            if (!m_edits.Contains("SKB")) m_edits.Add("SKB");
+        }
+
+        // ── PWB tab handlers ──────────────────────────────────────────────────────
+        private void PWBList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null) return;
+            var selected = PWBListBox.SelectedItems?.Cast<Brick>().Where(b => b != null).ToList() ?? new List<Brick>();
+            m_game.SelectedBrickIndices = selected.Select(b => b.index).ToList();
+            m_game.SelectedBricksColored = selected.Select(b => b.colored).ToList();
+            RefreshSelectedBrickFields();
+        }
+
+        private void BrickPos_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.pwb == null) return;
+            var sel = PWBListBox.SelectedItems?.Cast<Brick>().ToList();
+            if (sel?.Count != 1) return;
+            var brick = sel[0];
+            if (!float.TryParse(BrickXtextBox.Text, NumberStyles.Float, Ci, out float x)) return;
+            if (!float.TryParse(BrickYtextBox.Text, NumberStyles.Float, Ci, out float y)) return;
+            if (!float.TryParse(BrickZtextBox.Text, NumberStyles.Float, Ci, out float z)) return;
+            LRVector3 currentPosition = brick.colored
+                ? m_game.pwb.ColorBricks[brick.index].Position
+                : m_game.pwb.WhiteBricks[brick.index].Position;
+            if (currentPosition != null &&
+                Math.Abs(currentPosition.X - x) < 0.0001f &&
+                Math.Abs(currentPosition.Y - y) < 0.0001f &&
+                Math.Abs(currentPosition.Z - z) < 0.0001f)
+            {
+                return;
+            }
+
+            if (brick.colored) m_game.pwb.ColorBricks[brick.index].Position = new LRVector3(x, y, z);
+            else m_game.pwb.WhiteBricks[brick.index].Position = new LRVector3(x, y, z);
+            MarkPwbEdited();
+            RefreshPWBCore(true);
+        }
+
+        private void BrickColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_refreshingSelectionFields) return;
+            if (m_game?.pwb == null) return;
+            var sel = PWBListBox.SelectedItems?.Cast<Brick>().ToList();
+            if (sel == null || sel.Count == 0) return;
+            string newColor = BrickColorComboBox.SelectedItem?.ToString();
+            if (newColor == null) return;
+            // Changing colors not fully implemented here; mark as edited
+            MarkPwbEdited();
+        }
+
+        private void BrickDelete_Click(object sender, RoutedEventArgs e) => DeleteSelectedBricks();
+
+        private async void BrickAdd_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.pwb == null) { await ShowMessageAsync("Error", "No PWB loaded."); return; }
+            m_game.placing = true;
+            m_game.placingmodel = m_game.pupbrick;
+            BrickplaceStopButton.IsVisible = true;
+            Brickplacelabel.IsVisible = true;
+            MainTabControl.IsEnabled = false;
+        }
+
+        private void BrickplaceStop_Click(object sender, RoutedEventArgs e) => StopPlacing();
+
+        public void StopPlacing()
+        {
+            if (m_game == null) return;
+            m_game.placing = false;
+            Dispatcher.UIThread.Post(() =>
+            {
+                BrickplaceStopButton.IsVisible = false;
+                Brickplacelabel.IsVisible = false;
+                MainTabControl.IsEnabled = true;
+                RefreshPWBCore(false);
+            });
+        }
+
+        // ── RRB tab handlers ──────────────────────────────────────────────────────
+        private void RRBList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null) return;
+            if (RRBListView.SelectedItem is not RrbEntry entry) return;
+            if (entry.Index >= 0 && entry.Index < m_game.rrbs.Count)
+            {
+                var rrb = m_game.rrbs[entry.Index];
+                RRBNodeListBox.ItemsSource = rrb.points?.Select((p, i) => $"[{i}] ({p.Position.X:F1}, {p.Position.Y:F1}, {p.Position.Z:F1})").ToList();
+            }
+        }
+
+        private async void RRBAddNew_Click(object sender, RoutedEventArgs e)
+        {
+            var filters = new[] { new FilePickerFileType("AI Paths") { Patterns = new[] { "*.RRB" } } };
+            var topLevel = TopLevel.GetTopLevel(this);
+            var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open RRB", FileTypeFilter = filters });
+            if (files.Count > 0)
+            {
+                string path = files[0].TryGetLocalPath();
+                if (path != null)
+                {
+                    if (m_game.rrbs.Any(r => r.filepath == path)) { await ShowMessageAsync("Notice", "That RRB file is already loaded."); return; }
+                    m_game.rrbs.Add(Loader.loadRRBFile(path));
+                    refreshRRB();
+                }
+            }
+        }
+
+        private async void RRBSaveSelected_Click(object sender, RoutedEventArgs e)
+        {
+            if (RRBListView.SelectedItem is not RrbEntry entry) return;
+            var rrb = m_game.rrbs[entry.Index];
+            string path = await RequestSaveFileAsync("AI Paths|*.RRB", Path.GetFileName(rrb.filepath) ?? "path.RRB");
+            if (path != null) rrb.rrbfile.Save(path);
+        }
+
+        private async void RRBEditColor_Click(object sender, RoutedEventArgs e)
+        {
+            if (RRBListView.SelectedItem is not RrbEntry entry) return;
+            // Simple color input dialog via text
+            await ShowMessageAsync("Edit Color", "Edit R,G,B via text fields (feature pending).");
+        }
+
+        private void RRBUnloadSelected_Click(object sender, RoutedEventArgs e)
+        {
+            if (RRBListView.SelectedItem is not RrbEntry entry) return;
+            m_game.rrbs.RemoveAt(entry.Index);
+            refreshRRB();
+        }
+
+        private void RRBUnloadAll_Click(object sender, RoutedEventArgs e)
+        {
+            m_game.rrbs.Clear();
+            refreshRRB();
+        }
+
+        // ── Triggers tab handlers ─────────────────────────────────────────────────
+        private void TriggerDisplay_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (m_game == null) return;
+            if (sender == TriggerEnvironmentCheckBox) m_game.doDrawEnvironmentTRB = TriggerEnvironmentCheckBox.IsChecked == true;
+            else if (sender == TriggerMainCheckBox) m_game.doDrawMainTRB = TriggerMainCheckBox.IsChecked == true;
+        }
+
+        // ── Animated objects tab handlers ─────────────────────────────────────────
+        private void AnimatedObjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            AnimatedObjectAnimationComboBox.ItemsSource = null;
+            AnimatedObjectAnimationComboBox.IsEnabled = false;
+            AnimatedObjectRunButton.IsEnabled = false;
+
+            if (AnimatedObjectListBox.SelectedItem is not AnimatedObjectEntry selectedEntry)
+            {
+                AnimatedObjectStatusLabel.Text = "No animated object selected.";
+                return;
+            }
+
+            AnimatedObjectAnimationComboBox.ItemsSource = selectedEntry.AvailableAnimations;
+            AnimatedObjectAnimationComboBox.IsEnabled = selectedEntry.AvailableAnimations.Count > 0;
+            AnimatedObjectRunButton.IsEnabled = selectedEntry.AvailableAnimations.Count > 0;
+
+            if (selectedEntry.AvailableAnimations.Count > 0)
+            {
+                var preferred = selectedEntry.ObjectType == AnimatedObjectType.AnimatedModel
+                    ? selectedEntry.AvailableAnimations.FirstOrDefault(a => a.Kind == AnimatedObjectAnimationKind.Transform)
+                    : null;
+                AnimatedObjectAnimationComboBox.SelectedItem = preferred ?? selectedEntry.AvailableAnimations[0];
+            }
+
+            AnimatedObjectStatusLabel.Text =
+                selectedEntry.ObjectName + "\nModel: " + selectedEntry.ModelName +
+                "\nType: " + selectedEntry.ObjectType +
+                "\nAnimations: " + selectedEntry.AvailableAnimations.Count.ToString(Ci);
+        }
+
+        private void AnimatedObjectAnimation_SelectionChanged(object sender, SelectionChangedEventArgs e) { }
+
+        private void AnimatedObjectRun_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game == null) return;
+            if (AnimatedObjectListBox.SelectedItem is not AnimatedObjectEntry selectedEntry) return;
+            if (AnimatedObjectAnimationComboBox.SelectedItem is not AnimatedObjectAnimationOption selectedAnim) return;
+            m_game.PlayAnimatedObject(selectedEntry, selectedAnim, AnimatedObjectLoopCheckBox.IsChecked == true);
+            if (selectedEntry.ObjectType == AnimatedObjectType.AnimatedModel) animatedObjectsToolStripItemChecked = true;
+            else staticObjectsToolStripItemChecked = true;
+            AnimatedObjectStatusLabel.Text = "Running " + selectedAnim.DisplayName + "\nObject: " + selectedEntry.ObjectName + "\nLoop: " + (AnimatedObjectLoopCheckBox.IsChecked == true ? "Yes" : "No");
+        }
+
+        // ── Debug tab handlers ────────────────────────────────────────────────────
+        private void DebugLoadParts_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.loadedmodel?.parts == null) return;
+            DebugListView.ItemsSource = m_game.loadedmodel.parts
+                .Select((p, i) => new DebugPartItem { Index = i, Name = "Part " + i, Visible = p.visible })
+                .ToList();
+        }
+
+        private void DebugApplyVisibility_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.loadedmodel?.parts == null) return;
+            var items = (DebugListView.ItemsSource as IEnumerable<DebugPartItem>)?.ToList();
+            if (items == null) return;
+            foreach (var item in items)
+            {
+                if (item.Index < m_game.loadedmodel.parts.Count)
+                    m_game.loadedmodel.parts[item.Index].visible = item.Visible;
+            }
+        }
+
+        // ── Tab selection → editmode ──────────────────────────────────────────────
+        private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null) return;
+            m_game.editmode = MainTabControl.SelectedIndex;
+            m_game.placing = false;
+            DeselectBricks();
+            m_game.ClearViewerSelection();
+        }
+
+        // ── Window closing ────────────────────────────────────────────────────────
+        private async void Window_Closing(object sender, WindowClosingEventArgs e)
+        {
+            if (m_forceClose) return;
+            if (m_edits.Count > 0)
+            {
+                e.Cancel = true;
+                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", m_edits) + "\nDiscard and exit?");
+                if (!ok)
+                {
+                    return;
+                }
+
+                Settings.Default.SetWindowSize((int)Width, (int)Height);
+                Settings.Default.Save();
+                m_edits.Clear();
+                m_forceClose = true;
+                m_game?.Exit();
+                Dispatcher.UIThread.Post(Close);
+            }
+            else
+            {
+                Settings.Default.SetWindowSize((int)Width, (int)Height);
+                Settings.Default.Save();
+                m_forceClose = true;
+                m_game?.Exit();
+                Dispatcher.UIThread.Post(Close);
+            }
+        }
+
+        // ── Dialog helpers ────────────────────────────────────────────────────────
+        private Task ShowMessageAsync(string title, string message) => ShowDialogInternal(title, message, false);
+        private Task<bool> ShowConfirmAsync(string title, string message) => ShowDialogInternal(title, message, true);
+
+        private async Task<bool> ShowDialogInternal(string title, string message, bool isConfirm)
+        {
+            bool result = false;
+            var dlg = new Window
+            {
+                Title = title,
+                Width = 400,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                CanResize = false
+            };
+            var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+            var btnOk = new Button { Content = isConfirm ? "Yes" : "OK", MinWidth = 75, Margin = new Thickness(4) };
+            btnOk.Click += (_, _) => { result = true; dlg.Close(); };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            buttons.Children.Add(btnOk);
+            if (isConfirm)
+            {
+                var btnNo = new Button { Content = "No", MinWidth = 75, Margin = new Thickness(4) };
+                btnNo.Click += (_, _) => { result = false; dlg.Close(); };
+                buttons.Children.Add(btnNo);
+            }
+            var panel = new StackPanel { Margin = new Thickness(20) };
+            panel.Children.Add(text);
+            panel.Children.Add(buttons);
+            dlg.Content = panel;
+            await dlg.ShowDialog(this);
+            return result;
+        }
+
+        // ── Helper types ──────────────────────────────────────────────────────────
+        public class RrbEntry
+        {
+            public int Index { get; set; }
+            public string Name { get; set; }
+            public bool Display { get; set; }
+            public Microsoft.Xna.Framework.Color Color { get; set; }
+            public override string ToString() => Name;
+        }
+
+        public class DebugPartItem
+        {
+            public int Index { get; set; }
+            public string Name { get; set; }
+            public bool Visible { get; set; }
+            public override string ToString() => Name + (Visible ? " [visible]" : " [hidden]");
+        }
+    }
+}

@@ -1,0 +1,282 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:LR1TrackEditor"
+        x:Class="LR1TrackEditor.EditorWindow"
+        Title="LR1 Track Editor"
+        Width="1084" Height="700"
+        MinWidth="800" MinHeight="480"
+        WindowStartupLocation="Manual"
+        CanResize="True"
+        Closing="Window_Closing">
+
+  <DockPanel>
+
+    <!-- Menu -->
+    <Menu DockPanel.Dock="Top">
+      <MenuItem Header="_File">
+        <MenuItem Header="_Open... (Ctrl+O)" Click="MenuOpen_Click"/>
+        <Separator/>
+        <MenuItem Header="_Reload (Ctrl+R)" Click="MenuReload_Click"/>
+        <Separator/>
+        <MenuItem Header="_Save">
+          <MenuItem Header="Save S_kybox" Click="MenuSaveSkybox_Click"/>
+          <MenuItem Header="Save _Powerups" Click="MenuSavePowerups_Click"/>
+          <MenuItem Header="Save _Objects" Click="MenuSaveObjects_Click"/>
+        </MenuItem>
+        <MenuItem Header="Save _As">
+          <MenuItem Header="Save Skybox _As..." Click="MenuSaveSkyboxAs_Click"/>
+          <MenuItem Header="Save Powerups _As..." Click="MenuSavePowerupsAs_Click"/>
+          <MenuItem Header="Save Objects _As..." Click="MenuSaveObjectsAs_Click"/>
+        </MenuItem>
+        <Separator/>
+        <MenuItem Header="E_xit" Click="MenuExit_Click"/>
+      </MenuItem>
+      <MenuItem Header="_View">
+        <MenuItem x:Name="MenuSkybox" Header="_Skybox" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuTextures" Header="_Textures" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuVertexColors" Header="_Vertex Colors" Click="MenuViewToggle_Click"/>
+        <Separator/>
+        <MenuItem x:Name="MenuPowerups" Header="_Powerup Bricks" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuAIPaths" Header="_AI Paths" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuStaticObjects" Header="_Static Objects" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuAnimatedObjects" Header="A_nimated Objects" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuCollision" Header="_Collision Geometry" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuStartPositions" Header="S_tart Positions" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuCheckpoints" Header="_Checkpoints" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuHazards" Header="_Hazards" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuEmitters" Header="_Emitters" Click="MenuViewToggle_Click"/>
+      </MenuItem>
+      <MenuItem Header="_Options" Click="MenuOptions_Click"/>
+      <MenuItem Header="_About" Click="MenuAbout_Click"/>
+    </Menu>
+
+    <!-- Status bar -->
+    <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0"
+            BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+            Height="28">
+      <StackPanel Orientation="Horizontal" Margin="6,0" VerticalAlignment="Center" Spacing="16">
+        <TextBlock x:Name="CameraPositionLabel" FontSize="11" Text="Camera: 0, 0, 0"/>
+        <TextBlock x:Name="CameraSpeedLabel" FontSize="11" Text="Speed: 2"/>
+      </StackPanel>
+    </Border>
+
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="420"/>
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0" BorderBrush="#808080" BorderThickness="1" Margin="4">
+        <local:GameSurfaceHost x:Name="GameSurface"/>
+      </Border>
+
+      <DockPanel Grid.Column="1">
+        <!-- Lock mouse button -->
+        <Button DockPanel.Dock="Top" Content="Lock Mouse (click 3D view)" Click="LockMouse_Click"
+                Margin="4,2" HorizontalAlignment="Left"/>
+
+        <!-- Main tab control -->
+        <TabControl x:Name="MainTabControl" Margin="4">
+
+      <!-- General Tab -->
+      <TabItem Header="General">
+        <StackPanel Margin="8" Spacing="8">
+          <TextBlock Text="Display Groups" FontWeight="Bold"/>
+          <CheckBox x:Name="GeneralAIPathsCheckBox" Content="AI Paths"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralEmittersCheckBox" Content="Emitters"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralCollisionCheckBox" Content="Collision Geometry"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralCheckpointMeshesCheckBox" Content="Checkpoint Meshes"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralPowerupBricksCheckBox" Content="Power-up Bricks"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+        </StackPanel>
+      </TabItem>
+
+      <!-- SKB Tab -->
+      <TabItem Header="Skybox">
+        <ScrollViewer>
+          <StackPanel Margin="8" Spacing="6">
+            <TextBlock Text="Gradient Colors" FontWeight="Bold"/>
+            <!-- Color row 1 -->
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Border x:Name="Color1Box" Width="40" Height="24" Background="#646464"
+                      BorderBrush="Black" BorderThickness="1" PointerPressed="ColorBox_Click" Tag="1"/>
+              <TextBlock Text="R:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color1BoxR" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="1R"/>
+              <TextBlock Text="G:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color1BoxG" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="1G"/>
+              <TextBlock Text="B:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color1BoxB" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="1B"/>
+            </StackPanel>
+            <!-- Color row 2 -->
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Border x:Name="Color2Box" Width="40" Height="24" Background="#646464"
+                      BorderBrush="Black" BorderThickness="1" PointerPressed="ColorBox_Click" Tag="2"/>
+              <TextBlock Text="R:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color2BoxR" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="2R"/>
+              <TextBlock Text="G:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color2BoxG" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="2G"/>
+              <TextBlock Text="B:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color2BoxB" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="2B"/>
+            </StackPanel>
+            <!-- Color row 3 -->
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Border x:Name="Color3Box" Width="40" Height="24" Background="#646464"
+                      BorderBrush="Black" BorderThickness="1" PointerPressed="ColorBox_Click" Tag="3"/>
+              <TextBlock Text="R:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color3BoxR" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="3R"/>
+              <TextBlock Text="G:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color3BoxG" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="3G"/>
+              <TextBlock Text="B:" VerticalAlignment="Center"/>
+              <TextBox x:Name="Color3BoxB" Width="40" Text="100" LostFocus="ColorTextBox_LostFocus" Tag="3B"/>
+            </StackPanel>
+            <Separator/>
+            <TextBlock Text="Skybox Model" FontWeight="Bold"/>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="Default:" VerticalAlignment="Center"/>
+              <ComboBox x:Name="DefaultSkyboxSelector" Width="120"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="Override:" VerticalAlignment="Center"/>
+              <ComboBox x:Name="SkyboxSelector" Width="120"/>
+            </StackPanel>
+            <CheckBox x:Name="SkyboxCollisionCheckbox" Content="Show Collision" IsCheckedChanged="SkyboxCollision_Changed"/>
+            <Separator/>
+            <TextBlock Text="SKB Unknown Fields" FontWeight="Bold"/>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <CheckBox x:Name="SkyboxFloatCheckbox" Content="Float:"/>
+              <TextBox x:Name="SkyboxFloatBox" Width="80"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <CheckBox x:Name="SkyboxIntCheckbox" Content="Int:"/>
+              <TextBox x:Name="SkyboxIntBox" Width="80"/>
+            </StackPanel>
+            <Button Content="Apply Skybox" Click="SkyboxApply_Click"/>
+            <TextBlock x:Name="SkyboxStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- PWB Tab -->
+      <TabItem Header="Powerups">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="4" Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="X:" VerticalAlignment="Center"/>
+              <TextBox x:Name="BrickXtextBox" Width="70" LostFocus="BrickPos_LostFocus"/>
+              <TextBlock Text="Y:" VerticalAlignment="Center"/>
+              <TextBox x:Name="BrickYtextBox" Width="70" LostFocus="BrickPos_LostFocus"/>
+              <TextBlock Text="Z:" VerticalAlignment="Center"/>
+              <TextBox x:Name="BrickZtextBox" Width="70" LostFocus="BrickPos_LostFocus"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="Color:" VerticalAlignment="Center"/>
+              <ComboBox x:Name="BrickColorComboBox" Width="120" SelectionChanged="BrickColor_SelectionChanged"/>
+              <Button Content="Delete" Click="BrickDelete_Click"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Button Content="Add Brick" Click="BrickAdd_Click"/>
+              <Button x:Name="BrickplaceStopButton" Content="Stop Placing" Click="BrickplaceStop_Click" IsVisible="False"/>
+            </StackPanel>
+            <TextBlock x:Name="Brickplacelabel" Text="Left-click in 3D view to place brick" IsVisible="False" TextWrapping="Wrap"/>
+          </StackPanel>
+          <ListBox x:Name="PWBListBox" SelectionMode="Multiple"
+                   SelectionChanged="PWBList_SelectionChanged">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:Brick">
+                <Grid ColumnDefinitions="86,*,*,*" Margin="2,1">
+                  <TextBlock Grid.Column="0" Text="{Binding ColorText}"
+                             Foreground="{Binding ColorBrush}" FontWeight="Bold"/>
+                  <TextBlock Grid.Column="1" Text="{Binding XText}" HorizontalAlignment="Right" Margin="6,0"/>
+                  <TextBlock Grid.Column="2" Text="{Binding YText}" HorizontalAlignment="Right" Margin="6,0"/>
+                  <TextBlock Grid.Column="3" Text="{Binding ZText}" HorizontalAlignment="Right" Margin="6,0"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </TabItem>
+
+      <!-- RRB Tab -->
+      <TabItem Header="AI Paths">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="4" Spacing="4">
+            <CheckBox x:Name="RRBEditCheckBox" Content="Edit mode"/>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Button Content="Add New..." Click="RRBAddNew_Click"/>
+              <Button Content="Save Selected" Click="RRBSaveSelected_Click"/>
+              <Button Content="Edit Color" Click="RRBEditColor_Click"/>
+              <Button Content="Unload Selected" Click="RRBUnloadSelected_Click"/>
+              <Button Content="Unload All" Click="RRBUnloadAll_Click"/>
+            </StackPanel>
+            <TextBlock Text="(Right-click list for context menu)" FontSize="11"/>
+          </StackPanel>
+          <DockPanel>
+            <ListBox x:Name="RRBListView" DockPanel.Dock="Top" Height="200"
+                     SelectionChanged="RRBList_SelectionChanged"/>
+            <ListBox x:Name="RRBNodeListBox"/>
+          </DockPanel>
+        </DockPanel>
+      </TabItem>
+
+      <!-- Triggers Tab -->
+      <TabItem Header="Triggers">
+        <StackPanel Margin="8" Spacing="6">
+          <TextBlock Text="Trigger Display" FontWeight="Bold"/>
+          <CheckBox x:Name="TriggerEnvironmentCheckBox" Content="Environment Trigger"
+                    IsCheckedChanged="TriggerDisplay_Changed"/>
+          <TextBlock x:Name="TriggerEnvironmentStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+          <CheckBox x:Name="TriggerMainCheckBox" Content="Main Trigger"
+                    IsCheckedChanged="TriggerDisplay_Changed"/>
+          <TextBlock x:Name="TriggerMainStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TriggerHelpLabel" FontSize="11" TextWrapping="Wrap"
+                     Text="Triggers are loaded automatically with a track (RAB file)."/>
+        </StackPanel>
+      </TabItem>
+
+      <!-- Static Objects Tab -->
+      <TabItem Header="Static Obj">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" x:Name="StaticObjectStatusLabel" Margin="4,2" FontSize="11" TextWrapping="Wrap"/>
+          <ListBox x:Name="StaticObjectListBox"/>
+        </DockPanel>
+      </TabItem>
+
+      <!-- Animated Objects Tab -->
+      <TabItem Header="Anim Obj">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="4" Spacing="4">
+            <TextBlock x:Name="AnimatedObjectStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock Text="Animation:" VerticalAlignment="Center"/>
+              <ComboBox x:Name="AnimatedObjectAnimationComboBox" Width="120"
+                        SelectionChanged="AnimatedObjectAnimation_SelectionChanged"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <CheckBox x:Name="AnimatedObjectLoopCheckBox" Content="Loop"/>
+              <Button x:Name="AnimatedObjectRunButton" Content="Play" Click="AnimatedObjectRun_Click"/>
+            </StackPanel>
+          </StackPanel>
+          <ListBox x:Name="AnimatedObjectListBox" SelectionChanged="AnimatedObjectList_SelectionChanged"/>
+        </DockPanel>
+      </TabItem>
+
+      <!-- Debug Tab -->
+      <TabItem Header="Debug">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="4" Spacing="4">
+            <Button Content="Load Parts" Click="DebugLoadParts_Click"/>
+            <Button Content="Apply Visibility" Click="DebugApplyVisibility_Click"/>
+          </StackPanel>
+          <ListBox x:Name="DebugListView"/>
+        </DockPanel>
+      </TabItem>
+
+        </TabControl>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>
