@@ -95,6 +95,11 @@ namespace LR1TrackEditor
                 if (e.Property == BoundsProperty)
                     ConfigureGameSurface(reset: true);
             };
+            RRBEditCheckBox.PropertyChanged += (_, e) =>
+            {
+                if (e.Property.Name == nameof(RRBEditCheckBox.IsChecked))
+                    RRBEditMode_Changed();
+            };
 
             // Populate brick color choices
             BrickColorComboBox.ItemsSource = new[] { "White", "Red", "Orange", "Yellow", "Green", "Blue", "Purple" };
@@ -110,8 +115,11 @@ namespace LR1TrackEditor
             Utils.game = game;
             InputHandler.form = this;
             Utils.form = this;
-            ConfigureGameSurface(reset: false);
-            UpdateViewMenuChecks();
+            RunOnUiThread(() =>
+            {
+                ConfigureGameSurface(reset: false);
+                UpdateViewMenuChecks();
+            });
         }
 
         public void WaitUntilReady() => m_ready.Wait();
@@ -130,6 +138,14 @@ namespace LR1TrackEditor
                 m_forceClose = true;
                 Close();
             });
+        }
+
+        private static void RunOnUiThread(Action action)
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+                action();
+            else
+                Dispatcher.UIThread.Invoke(action);
         }
 
         // ── Focus properties (called from MonoGame thread) ────────────────────────
@@ -205,19 +221,22 @@ namespace LR1TrackEditor
 
         private void SyncDisplayGroupChecks()
         {
-            m_updatingDisplayGroupChecks = true;
-            try
+            RunOnUiThread(() =>
             {
-                GeneralAIPathsCheckBox.IsChecked = IsAIPathsChecked;
-                GeneralEmittersCheckBox.IsChecked = IsEmittersChecked;
-                GeneralCollisionCheckBox.IsChecked = IsCollisionChecked;
-                GeneralCheckpointMeshesCheckBox.IsChecked = IsCheckpointMeshesChecked;
-                GeneralPowerupBricksCheckBox.IsChecked = IsPowerupsChecked;
-            }
-            finally
-            {
-                m_updatingDisplayGroupChecks = false;
-            }
+                m_updatingDisplayGroupChecks = true;
+                try
+                {
+                    GeneralAIPathsCheckBox.IsChecked = IsAIPathsChecked;
+                    GeneralEmittersCheckBox.IsChecked = IsEmittersChecked;
+                    GeneralCollisionCheckBox.IsChecked = IsCollisionChecked;
+                    GeneralCheckpointMeshesCheckBox.IsChecked = IsCheckpointMeshesChecked;
+                    GeneralPowerupBricksCheckBox.IsChecked = IsPowerupsChecked;
+                }
+                finally
+                {
+                    m_updatingDisplayGroupChecks = false;
+                }
+            });
         }
 
         // ── Properties needed by Utils/InputHandler ───────────────────────────────
@@ -358,8 +377,19 @@ namespace LR1TrackEditor
             {
                 if (m_game == null) return;
                 RRBListView.ItemsSource = m_game.rrbs
-                    .Select((rrb, i) => new RrbEntry { Index = i, Name = rrb.getname(), Display = rrb.display, Color = rrb.color })
+                    .Select((rrb, i) => new RrbEntry
+                    {
+                        Index = i,
+                        Name = rrb.getname(),
+                        Display = rrb.display,
+                        Color = rrb.color,
+                        FirstActiveNodeIndex = rrb.ActiveNodeStart,
+                        ActivePointCount = rrb.points?.Count ?? 0,
+                        NativeNodeCount = rrb.rrbfile?.Nodes?.Length ?? 0
+                    })
                     .ToList();
+                if (m_game.editingRRBindex >= 0 && m_game.editingRRBindex < RRBListView.ItemCount)
+                    RRBListView.SelectedIndex = m_game.editingRRBindex;
             });
         }
 
@@ -377,9 +407,11 @@ namespace LR1TrackEditor
                 DefaultSkyboxSelector.SelectedItem = def;
                 SkyboxSelector.SelectedItem = def;
                 LoadGradient(m_game.skb.Gradients[def]);
-                SkyboxFloatCheckbox.IsChecked = m_game.skb.Unknownfloat.HasValue;
-                if (m_game.skb.Unknownfloat.HasValue)
-                    SkyboxFloatBox.Text = m_game.skb.Unknownfloat.Value.ToString(Ci);
+                SkyboxFloatCheckbox.IsChecked = m_game.skb.HorizonOffset.HasValue;
+                if (m_game.skb.HorizonOffset.HasValue)
+                    SkyboxFloatBox.Text = m_game.skb.HorizonOffset.Value.ToString(Ci);
+                else
+                    SkyboxFloatBox.Text = "";
             });
         }
 
@@ -462,6 +494,7 @@ namespace LR1TrackEditor
                 TriggerMainStatusLabel.Text = m_game.mainTriggerFile != null
                     ? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentMainTriggerPath) ? "<unknown>" : Path.GetFileName(m_game.currentMainTriggerPath))
                     : "No main trigger loaded.";
+                TriggerListBox.ItemsSource = BuildTriggerEntries();
             });
         }
 
@@ -871,11 +904,22 @@ namespace LR1TrackEditor
             if (selectedKey != null)
                 m_game.skb.Gradients[selectedKey] = grad;
             m_game.skb.Default = DefaultSkyboxSelector.SelectedItem?.ToString() ?? m_game.skb.Default;
+            if (SkyboxFloatCheckbox.IsChecked == true)
+            {
+                if (float.TryParse(SkyboxFloatBox.Text, NumberStyles.Float, Ci, out float horizonOffset))
+                    m_game.skb.HorizonOffset = horizonOffset;
+                else { await ShowMessageAsync("Error", "Invalid horizon offset value."); return; }
+            }
+            else
+            {
+                m_game.skb.HorizonOffset = null;
+            }
             var defGrad = m_game.skb.Gradients[m_game.skb.Default];
             m_game.skbmesh = Utils.GenerateSKBMesh(
                 new Microsoft.Xna.Framework.Color(defGrad.Color1.R, defGrad.Color1.G, defGrad.Color1.B),
                 new Microsoft.Xna.Framework.Color(defGrad.Color2.R, defGrad.Color2.G, defGrad.Color2.B),
-                new Microsoft.Xna.Framework.Color(defGrad.Color3.R, defGrad.Color3.G, defGrad.Color3.B));
+                new Microsoft.Xna.Framework.Color(defGrad.Color3.R, defGrad.Color3.G, defGrad.Color3.B),
+                m_game.skb.HorizonOffset);
             if (!m_edits.Contains("SKB")) m_edits.Add("SKB");
         }
 
@@ -958,12 +1002,88 @@ namespace LR1TrackEditor
         private void RRBList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (m_game == null) return;
-            if (RRBListView.SelectedItem is not RrbEntry entry) return;
+            if (RRBListView.SelectedItem is not RrbEntry entry)
+            {
+                m_game.editingRRBindex = -1;
+                m_game.selectedRRBPointIndex = -1;
+                RRBNodeListBox.ItemsSource = null;
+                return;
+            }
+
+            m_game.editingRRBindex = entry.Index;
+            m_game.selectedRRBPointIndex = -1;
             if (entry.Index >= 0 && entry.Index < m_game.rrbs.Count)
             {
                 var rrb = m_game.rrbs[entry.Index];
-                RRBNodeListBox.ItemsSource = rrb.points?.Select((p, i) => $"[{i}] ({p.Position.X:F1}, {p.Position.Y:F1}, {p.Position.Z:F1})").ToList();
+                RRBNodeListBox.ItemsSource = BuildRrbNodeEntries(rrb);
             }
+        }
+
+        private void RRBNodeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null) return;
+            if (RRBNodeListBox.SelectedItem is RrbNodeEntry node)
+            {
+                m_game.selectedRRBPointIndex = node.DisplayPointIndex;
+            }
+            else
+            {
+                m_game.selectedRRBPointIndex = -1;
+            }
+        }
+
+        public void SelectRrbNode(int pathIndex, int pointIndex)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (pathIndex >= 0 && pathIndex < RRBListView.ItemCount)
+                    RRBListView.SelectedIndex = pathIndex;
+
+                if (pointIndex >= 0 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes && pointIndex < nodes.Count)
+                    RRBNodeListBox.SelectedIndex = pointIndex;
+                else
+                    RRBNodeListBox.SelectedIndex = -1;
+            });
+        }
+
+        public void RefreshSelectedRrbNode()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null ||
+                    m_game.editingRRBindex < 0 ||
+                    m_game.editingRRBindex >= m_game.rrbs.Count)
+                {
+                    return;
+                }
+
+                int selectedPoint = m_game.selectedRRBPointIndex;
+                RRBNodeListBox.ItemsSource = BuildRrbNodeEntries(m_game.rrbs[m_game.editingRRBindex]);
+                if (selectedPoint >= 0 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes && selectedPoint < nodes.Count)
+                    RRBNodeListBox.SelectedIndex = selectedPoint;
+            });
+        }
+
+        private static List<RrbNodeEntry> BuildRrbNodeEntries(RRBFile p_rrb)
+        {
+            return p_rrb.points?
+                .Select((p, i) => BuildRrbNodeEntry(p_rrb, p, i))
+                .ToList() ?? new List<RrbNodeEntry>();
+        }
+
+        private static RrbNodeEntry BuildRrbNodeEntry(RRBFile p_rrb, VertexPTC p_point, int p_pathIndex)
+        {
+            string nativeIndex = p_pathIndex == 0
+                ? "origin"
+                : (p_rrb.ActiveNodeStart + p_pathIndex - 1).ToString(Ci);
+            return new RrbNodeEntry
+            {
+                DisplayPointIndex = p_pathIndex,
+                NativeNodeIndex = nativeIndex,
+                X = p_point.Position.X,
+                Y = p_point.Position.Y,
+                Z = p_point.Position.Z
+            };
         }
 
         private async void RRBAddNew_Click(object sender, RoutedEventArgs e)
@@ -991,23 +1111,154 @@ namespace LR1TrackEditor
             if (path != null) rrb.rrbfile.Save(path);
         }
 
+        private void RRBEditMode_Changed()
+        {
+            if (m_game == null) return;
+            m_game.rrbEditMode = RRBEditCheckBox.IsChecked == true;
+            if (!m_game.rrbEditMode)
+                m_game.selectedRRBPointIndex = -1;
+        }
+
         private async void RRBEditColor_Click(object sender, RoutedEventArgs e)
         {
             if (RRBListView.SelectedItem is not RrbEntry entry) return;
-            // Simple color input dialog via text
-            await ShowMessageAsync("Edit Color", "Edit R,G,B via text fields (feature pending).");
+            if (entry.Index < 0 || entry.Index >= m_game.rrbs.Count) return;
+            RRBFile rrb = m_game.rrbs[entry.Index];
+            bool accepted = await ShowRrbColorDialog(rrb);
+            if (!accepted) return;
+            rrb.generatePoints();
+            RRBNodeListBox.ItemsSource = BuildRrbNodeEntries(rrb);
+        }
+
+        private async Task<bool> ShowRrbColorDialog(RRBFile p_rrb)
+        {
+            Slider redSlider = new Slider { Minimum = 0, Maximum = 255, Value = p_rrb.color.R, Width = 180 };
+            Slider greenSlider = new Slider { Minimum = 0, Maximum = 255, Value = p_rrb.color.G, Width = 180 };
+            Slider blueSlider = new Slider { Minimum = 0, Maximum = 255, Value = p_rrb.color.B, Width = 180 };
+            TextBox redBox = new TextBox { Width = 56, Text = p_rrb.color.R.ToString(Ci) };
+            TextBox greenBox = new TextBox { Width = 56, Text = p_rrb.color.G.ToString(Ci) };
+            TextBox blueBox = new TextBox { Width = 56, Text = p_rrb.color.B.ToString(Ci) };
+            Border preview = new Border
+            {
+                Height = 32,
+                BorderBrush = Brushes.Black,
+                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(Avalonia.Media.Color.FromRgb(p_rrb.color.R, p_rrb.color.G, p_rrb.color.B))
+            };
+            TextBlock errorText = new TextBlock { Foreground = Brushes.Red, TextWrapping = TextWrapping.Wrap };
+            bool result = false;
+
+            Window dlg = new Window
+            {
+                Title = "Edit AI Path Color",
+                Width = 390,
+                Height = 280,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                CanResize = false
+            };
+
+            Grid fields = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto")
+            };
+            Action updatePreview = () =>
+            {
+                byte r = (byte)Math.Round(redSlider.Value);
+                byte g = (byte)Math.Round(greenSlider.Value);
+                byte b = (byte)Math.Round(blueSlider.Value);
+                preview.Background = new SolidColorBrush(Avalonia.Media.Color.FromRgb(r, g, b));
+                redBox.Text = r.ToString(Ci);
+                greenBox.Text = g.ToString(Ci);
+                blueBox.Text = b.ToString(Ci);
+            };
+            AddColorPickerRow(fields, "R", redSlider, redBox, 0, updatePreview);
+            AddColorPickerRow(fields, "G", greenSlider, greenBox, 1, updatePreview);
+            AddColorPickerRow(fields, "B", blueSlider, blueBox, 2, updatePreview);
+
+            Button okButton = new Button { Content = "OK", MinWidth = 75, Margin = new Thickness(4) };
+            Button cancelButton = new Button { Content = "Cancel", MinWidth = 75, Margin = new Thickness(4) };
+            okButton.Click += (_, _) =>
+            {
+                if (!TryReadByte(redBox.Text, out byte r) ||
+                    !TryReadByte(greenBox.Text, out byte g) ||
+                    !TryReadByte(blueBox.Text, out byte b))
+                {
+                    errorText.Text = "Enter RGB values from 0 to 255.";
+                    return;
+                }
+
+                p_rrb.color = new Microsoft.Xna.Framework.Color(r, g, b);
+                result = true;
+                dlg.Close();
+            };
+            cancelButton.Click += (_, _) => dlg.Close();
+
+            StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            buttons.Children.Add(okButton);
+            buttons.Children.Add(cancelButton);
+
+            StackPanel panel = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
+            panel.Children.Add(fields);
+            panel.Children.Add(preview);
+            panel.Children.Add(errorText);
+            panel.Children.Add(buttons);
+            dlg.Content = panel;
+            await dlg.ShowDialog(this);
+            return result;
+        }
+
+        private static void AddColorPickerRow(Grid p_grid, string p_label, Slider p_slider, TextBox p_textBox, int p_row, Action p_updatePreview)
+        {
+            TextBlock label = new TextBlock { Text = p_label + ":", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 4) };
+            p_slider.Margin = new Thickness(0, 0, 8, 4);
+            p_textBox.Margin = new Thickness(0, 0, 0, 4);
+            p_slider.ValueChanged += (_, _) => p_updatePreview();
+            p_textBox.LostFocus += (_, _) =>
+            {
+                if (!TryReadByte(p_textBox.Text, out byte value))
+                {
+                    value = (byte)Math.Round(p_slider.Value);
+                    p_textBox.Text = value.ToString(Ci);
+                }
+
+                p_slider.Value = value;
+                p_updatePreview();
+            };
+            Grid.SetColumn(label, 0);
+            Grid.SetRow(label, p_row);
+            Grid.SetColumn(p_slider, 1);
+            Grid.SetRow(p_slider, p_row);
+            Grid.SetColumn(p_textBox, 2);
+            Grid.SetRow(p_textBox, p_row);
+            p_grid.Children.Add(label);
+            p_grid.Children.Add(p_slider);
+            p_grid.Children.Add(p_textBox);
+        }
+
+        private static bool TryReadByte(string p_text, out byte p_value)
+        {
+            p_value = 0;
+            return int.TryParse(p_text, NumberStyles.Integer, Ci, out int value) &&
+                value >= byte.MinValue &&
+                value <= byte.MaxValue &&
+                (p_value = (byte)value) == value;
         }
 
         private void RRBUnloadSelected_Click(object sender, RoutedEventArgs e)
         {
             if (RRBListView.SelectedItem is not RrbEntry entry) return;
             m_game.rrbs.RemoveAt(entry.Index);
+            m_game.editingRRBindex = -1;
+            m_game.selectedRRBPointIndex = -1;
             refreshRRB();
         }
 
         private void RRBUnloadAll_Click(object sender, RoutedEventArgs e)
         {
             m_game.rrbs.Clear();
+            m_game.editingRRBindex = -1;
+            m_game.selectedRRBPointIndex = -1;
             refreshRRB();
         }
 
@@ -1017,6 +1268,58 @@ namespace LR1TrackEditor
             if (m_game == null) return;
             if (sender == TriggerEnvironmentCheckBox) m_game.doDrawEnvironmentTRB = TriggerEnvironmentCheckBox.IsChecked == true;
             else if (sender == TriggerMainCheckBox) m_game.doDrawMainTRB = TriggerMainCheckBox.IsChecked == true;
+        }
+
+        private List<TriggerEntry> BuildTriggerEntries()
+        {
+            List<TriggerEntry> entries = new List<TriggerEntry>();
+            AddTriggerEntries(entries, "ENVIRON", m_game?.environmentTriggerFile);
+            AddTriggerEntries(entries, "MAIN", m_game?.mainTriggerFile);
+            return entries;
+        }
+
+        private static void AddTriggerEntries(List<TriggerEntry> p_entries, string p_source, TRB p_trb)
+        {
+            if (p_trb?.Unknown27 == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < p_trb.Unknown27.Length; i++)
+            {
+                TRB_Unknown27 record = p_trb.Unknown27[i];
+                if (record == null)
+                {
+                    continue;
+                }
+
+                LRVector3 position = record.HasPosition ? record.Position : null;
+                p_entries.Add(new TriggerEntry
+                {
+                    Source = p_source,
+                    Index = i,
+                    Class = GetTriggerClass(record),
+                    X = position != null ? position.X : (float?)null,
+                    Y = position != null ? position.Y : (float?)null,
+                    Z = position != null ? position.Z : (float?)null,
+                    Radius = record.Radius,
+                    Name = string.IsNullOrWhiteSpace(record.Name) ? "" : record.Name,
+                    Int2B = record.Int2B
+                });
+            }
+        }
+
+        private static string GetTriggerClass(TRB_Unknown27 p_record)
+        {
+            if (!string.IsNullOrWhiteSpace(p_record.Name))
+            {
+                return "Named";
+            }
+            if (p_record.Bool2F)
+            {
+                return "Ambient";
+            }
+            return "Main";
         }
 
         // ── Animated objects tab handlers ─────────────────────────────────────────
@@ -1165,7 +1468,25 @@ namespace LR1TrackEditor
             public string Name { get; set; }
             public bool Display { get; set; }
             public Microsoft.Xna.Framework.Color Color { get; set; }
-            public override string ToString() => Name;
+            public int FirstActiveNodeIndex { get; set; }
+            public int ActivePointCount { get; set; }
+            public int NativeNodeCount { get; set; }
+            public override string ToString() => Name + " - active start " + FirstActiveNodeIndex.ToString(Ci)
+                + ", points " + ActivePointCount.ToString(Ci)
+                + ", native nodes " + NativeNodeCount.ToString(Ci);
+        }
+
+        public class RrbNodeEntry
+        {
+            public int DisplayPointIndex { get; set; }
+            public string NativeNodeIndex { get; set; }
+            public float X { get; set; }
+            public float Y { get; set; }
+            public float Z { get; set; }
+            public override string ToString() => "[" + DisplayPointIndex.ToString(Ci) + "] node " + NativeNodeIndex + " ("
+                + X.ToString("F1", Ci) + ", "
+                + Y.ToString("F1", Ci) + ", "
+                + Z.ToString("F1", Ci) + ")";
         }
 
         public class DebugPartItem
@@ -1175,5 +1496,6 @@ namespace LR1TrackEditor
             public bool Visible { get; set; }
             public override string ToString() => Name + (Visible ? " [visible]" : " [hidden]");
         }
+
     }
 }

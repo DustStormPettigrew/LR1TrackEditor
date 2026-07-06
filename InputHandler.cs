@@ -308,7 +308,14 @@
                                 }
                                 else
                                 {
-                                    form.refreshPWB(true);
+                                    if (game.editmode == 1)
+                                    {
+                                        form.refreshPWB(true);
+                                    }
+                                    else if (game.editmode == 2)
+                                    {
+                                        form.RefreshSelectedRrbNode();
+                                    }
                                 }
                             }
                             justplaced = false;

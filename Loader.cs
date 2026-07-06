@@ -49,7 +49,7 @@
                     GDB_Meta_Vertices vertices = (GDB_Meta_Vertices)meta;
                     vstart = vertices.Offset;
                     length = vertices.Length;
-                    vertexoffset = vertices.UnknownByte;
+                    vertexoffset = vertices.VertexIndexOffset;
                 }
                 else if (meta.Type == 0x2d)
                 {
@@ -476,8 +476,7 @@
 
         private static Matrix CreateWorldMatrix(LRVector3 position, LRVector3 rotationFwd, LRVector3 rotationUp)
         {
-            Vector3 right = Vector3.Cross(rotationUp.toXNAVector(), rotationFwd.toXNAVector());
-            return new Matrix(rotationFwd.X, rotationFwd.Y, rotationFwd.Z, 0f, right.X, right.Y, right.Z, 0f, rotationUp.X, rotationUp.Y, rotationUp.Z, 0f, position.X, position.Y, position.Z, 1f);
+            return Utils.CreateWorldMatrix(position, rotationFwd, rotationUp);
         }
 
         public static PWB loadPWB(GameView game, string pwbpath)
@@ -1470,7 +1469,8 @@
                         game.skbmesh = Utils.GenerateSKBMesh(
                             new Microsoft.Xna.Framework.Color(gradient.Color1.R, gradient.Color1.G, gradient.Color1.B),
                             new Microsoft.Xna.Framework.Color(gradient.Color2.R, gradient.Color2.G, gradient.Color2.B),
-                            new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B));
+                            new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B),
+                            game.skb.HorizonOffset);
                         game.form.refreshSKB();
                     }
                     catch (Exception ex)
@@ -1765,4 +1765,3 @@
         }
     }
 }
-

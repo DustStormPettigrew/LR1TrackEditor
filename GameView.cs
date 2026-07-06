@@ -89,6 +89,8 @@
         public Dictionary<string, AnimatedObjectPlayback> animatedObjectPlaybacks = new Dictionary<string, AnimatedObjectPlayback>(StringComparer.InvariantCultureIgnoreCase);
         public List<RRBFile> rrbs = new List<RRBFile>();
         public int editingRRBindex = -1;
+        public int selectedRRBPointIndex = -1;
+        public bool rrbEditMode = false;
         public string gamedir = "";
         public string currentEnvironmentTriggerPath = "";
         public string currentMainTriggerPath = "";
@@ -292,15 +294,30 @@
             {
                 this.basicEffect.TextureEnabled = false;
                 this.basicEffect.VertexColorEnabled = true;
-                foreach (RRBFile current in rrbSnapshot)
+                for (int rrbIndex = 0; rrbIndex < rrbSnapshot.Length; rrbIndex++)
                 {
+                    RRBFile current = rrbSnapshot[rrbIndex];
                     flag = current == null || !current.display;
                     if (!flag)
                     {
+                        bool selectedPath = rrbIndex == this.editingRRBindex;
+                        VertexPTC[] pathPoints = selectedPath
+                            ? BuildPulsedPathPoints(current.points, current.color, this.totalElapsedSeconds)
+                            : current.points.ToArray();
                         foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
                         {
                             pass.Apply();
-                            base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, current.points.ToArray(), 0, current.points.Count - 1, VertexPTC.VertexDeclaration);
+                            base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, pathPoints, 0, pathPoints.Length - 1, VertexPTC.VertexDeclaration);
+                        }
+
+                        if (selectedPath)
+                        {
+                            DrawSelectedRrbPathHalo(current, this.totalElapsedSeconds);
+                        }
+
+                        if (selectedPath && this.editmode == 2 && this.rrbEditMode)
+                        {
+                            DrawRrbNodeMarkers(current, this.selectedRRBPointIndex, this.totalElapsedSeconds);
                         }
                     }
                 }
@@ -467,12 +484,12 @@
 
             if (this.environmentTriggerFile != null && this.doDrawEnvironmentTRB)
             {
-                DrawPositionMarkers(this.GetTriggerPositions(this.environmentTriggerFile), new Microsoft.Xna.Framework.Color(255, 140, 0), 7f);
+                DrawTriggers(this.environmentTriggerFile, new Microsoft.Xna.Framework.Color(255, 140, 0), 7f);
             }
 
             if (this.mainTriggerFile != null && this.doDrawMainTRB)
             {
-                DrawPositionMarkers(this.GetTriggerPositions(this.mainTriggerFile), new Microsoft.Xna.Framework.Color(255, 0, 255), 7f);
+                DrawTriggers(this.mainTriggerFile, new Microsoft.Xna.Framework.Color(255, 0, 255), 7f);
             }
 
             // Draw EMB emitter positions and textured billboards when supported.
@@ -542,23 +559,127 @@
             }
         }
 
-        private List<Vector3> GetTriggerPositions(TRB triggerFile)
+        private static VertexPTC[] BuildPulsedPathPoints(List<VertexPTC> points, Microsoft.Xna.Framework.Color baseColor, float seconds)
+        {
+            Microsoft.Xna.Framework.Color pulseColor = PulseColor(baseColor, seconds);
+            VertexPTC[] result = new VertexPTC[points.Count];
+            for (int i = 0; i < points.Count; i++)
+            {
+                result[i] = new VertexPTC(points[i].Position, pulseColor);
+            }
+
+            return result;
+        }
+
+        private void DrawSelectedRrbPathHalo(RRBFile rrb, float seconds)
+        {
+            if (rrb?.points == null || rrb.points.Count < 2)
+            {
+                return;
+            }
+
+            Microsoft.Xna.Framework.Color pulseColor = PulseColor(rrb.color, seconds);
+            float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
+            float size = 1.5f + pulse * 3.5f;
+            Vector3[] offsets = new[]
+            {
+                new Vector3(size, 0f, 0f),
+                new Vector3(-size, 0f, 0f),
+                new Vector3(0f, size, 0f),
+                new Vector3(0f, -size, 0f)
+            };
+
+            foreach (Vector3 offset in offsets)
+            {
+                VertexPTC[] halo = new VertexPTC[rrb.points.Count];
+                for (int i = 0; i < rrb.points.Count; i++)
+                {
+                    halo[i] = new VertexPTC(rrb.points[i].Position + offset, pulseColor);
+                }
+
+                foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+                {
+                    pass.Apply();
+                    base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, halo, 0, halo.Length - 1, VertexPTC.VertexDeclaration);
+                }
+            }
+        }
+
+        private void DrawRrbNodeMarkers(RRBFile rrb, int selectedPointIndex, float seconds)
+        {
+            if (rrb?.points == null || rrb.points.Count == 0)
+            {
+                return;
+            }
+
+            float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
+            DrawPositionMarkers(rrb.points.Select(p => p.Position).ToList(), rrb.color, 5f + pulse * 2f);
+            if (selectedPointIndex >= 0 && selectedPointIndex < rrb.points.Count)
+            {
+                DrawPositionMarkers(new List<Vector3> { rrb.points[selectedPointIndex].Position }, PulseColor(rrb.color, seconds), 11f + pulse * 5f);
+                base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
+                this.DrawMoveArrows(rrb.points[selectedPointIndex].Position);
+                base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+            }
+        }
+
+        private static Microsoft.Xna.Framework.Color PulseColor(Microsoft.Xna.Framework.Color color, float seconds)
+        {
+            float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
+            byte r = (byte)MathHelper.Clamp(color.R + ((255 - color.R) * (0.25f + pulse * 0.45f)), 0f, 255f);
+            byte g = (byte)MathHelper.Clamp(color.G + ((255 - color.G) * (0.25f + pulse * 0.45f)), 0f, 255f);
+            byte b = (byte)MathHelper.Clamp(color.B + ((255 - color.B) * (0.25f + pulse * 0.45f)), 0f, 255f);
+            return new Microsoft.Xna.Framework.Color(r, g, b);
+        }
+
+        private void DrawTriggers(TRB triggerFile, Microsoft.Xna.Framework.Color color, float markerSize)
         {
             List<Vector3> positions = new List<Vector3>();
             if (triggerFile?.Unknown27 == null)
             {
-                return positions;
+                return;
             }
 
             foreach (TRB_Unknown27 entry in triggerFile.Unknown27)
             {
-                if (entry != null && entry.HasVec29)
+                if (entry != null && entry.HasPosition)
                 {
-                    positions.Add(entry.Vec29.toXNAVector());
+                    Vector3 position = entry.Position.toXNAVector();
+                    positions.Add(position);
+                    if (entry.Radius > 0f)
+                    {
+                        DrawRadiusRing(position, entry.Radius, color);
+                    }
                 }
             }
 
-            return positions;
+            DrawPositionMarkers(positions, color, markerSize);
+        }
+
+        private void DrawRadiusRing(Vector3 center, float radius, Microsoft.Xna.Framework.Color color)
+        {
+            const int segments = 64;
+            if (radius <= 0f)
+            {
+                return;
+            }
+
+            this.basicEffect.TextureEnabled = false;
+            this.basicEffect.VertexColorEnabled = true;
+            List<VertexPTC> lines = new List<VertexPTC>(segments * 2);
+            for (int i = 0; i < segments; i++)
+            {
+                float angleA = MathHelper.TwoPi * i / segments;
+                float angleB = MathHelper.TwoPi * (i + 1) / segments;
+                lines.Add(new VertexPTC(center + new Vector3((float)Math.Cos(angleA) * radius, (float)Math.Sin(angleA) * radius, 0f), color));
+                lines.Add(new VertexPTC(center + new Vector3((float)Math.Cos(angleB) * radius, (float)Math.Sin(angleB) * radius, 0f), color));
+            }
+
+            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, lines.ToArray(), 0, lines.Count / 2, VertexPTC.VertexDeclaration);
+            }
         }
 
         private Vector3 GetEmitterAnchorPosition(string emitterName)
@@ -592,7 +713,7 @@
                 return;
             }
 
-            float size = Math.Max(emitter?.Size ?? 0f, 1f);
+            float size = Math.Max(Math.Max(emitter?.ScaleMin ?? 0f, emitter?.ScaleMax ?? 0f), 1f);
             Vector3 worldUp = new Vector3(0f, 0f, 1f);
             Vector3 toCamera = this.cameraPosition - center;
             if (toCamera.LengthSquared() <= 0.0001f)
@@ -914,7 +1035,7 @@
             {
                 this.skb = Loader.loadSKB(Path.Combine(directoryName, "BACKGRND.SKB"));
                 SKB_Gradient gradient = this.skb.Gradients[this.skb.Default];
-                this.skbmesh = Utils.GenerateSKBMesh(new Microsoft.Xna.Framework.Color(gradient.Color1.R, gradient.Color1.G, gradient.Color1.B), new Microsoft.Xna.Framework.Color(gradient.Color2.R, gradient.Color2.G, gradient.Color2.B), new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B));
+                this.skbmesh = Utils.GenerateSKBMesh(new Microsoft.Xna.Framework.Color(gradient.Color1.R, gradient.Color1.G, gradient.Color1.B), new Microsoft.Xna.Framework.Color(gradient.Color2.R, gradient.Color2.G, gradient.Color2.B), new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B), this.skb.HorizonOffset);
                 this.form.refreshSKB();
             }
             if (!LR1TrackEditor.Settings.Default.AutoloadPowerup)
@@ -1068,16 +1189,31 @@
             this.selectedViewerObject = ViewerSelectionType.None;
             this.selectedStartPositionKey = -1;
             this.selectedCheckpointIndex = -1;
+            this.selectedRRBPointIndex = -1;
         }
 
         public bool HasDraggableSelection()
         {
             return ((this.editmode == 1) && (this.SelectedBrickIndices.Count > 0)) ||
+                   ((this.editmode == 2) && this.rrbEditMode && this.editingRRBindex >= 0 && this.selectedRRBPointIndex >= 0) ||
                    (this.selectedViewerObject != ViewerSelectionType.None);
         }
 
         public Vector3? GetSelectedViewerPosition()
         {
+            if (this.editmode == 2 &&
+                this.rrbEditMode &&
+                this.editingRRBindex >= 0 &&
+                this.editingRRBindex < this.rrbs.Count &&
+                this.selectedRRBPointIndex >= 0)
+            {
+                RRBFile rrb = this.rrbs[this.editingRRBindex];
+                if (rrb?.points != null && this.selectedRRBPointIndex < rrb.points.Count)
+                {
+                    return rrb.GetDisplayPointPosition(this.selectedRRBPointIndex);
+                }
+            }
+
             if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
                 this.spb?.StartPositions != null &&
                 this.spb.StartPositions.ContainsKey(this.selectedStartPositionKey))
@@ -1100,7 +1236,30 @@
 
         public void ApplyViewerDragDelta(int axis, float delta)
         {
-            if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
+            if (this.editmode == 2 &&
+                this.rrbEditMode &&
+                this.editingRRBindex >= 0 &&
+                this.editingRRBindex < this.rrbs.Count &&
+                this.selectedRRBPointIndex >= 0)
+            {
+                Vector3 move = Vector3.Zero;
+                if (axis == 1)
+                {
+                    move.X = delta;
+                }
+                else if (axis == 2)
+                {
+                    move.Y = delta;
+                }
+                else if (axis == 3)
+                {
+                    move.Z = delta;
+                }
+
+                this.rrbs[this.editingRRBindex].MoveDisplayPoint(this.selectedRRBPointIndex, move);
+                this.form.RefreshSelectedRrbNode();
+            }
+            else if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
                 this.spb?.StartPositions != null &&
                 this.spb.StartPositions.ContainsKey(this.selectedStartPositionKey))
             {
@@ -2069,8 +2228,7 @@
 
         private static Matrix CreateWorldMatrix(LRVector3 position, LRVector3 rotationFwd, LRVector3 rotationUp)
         {
-            Vector3 right = Vector3.Cross(rotationUp.toXNAVector(), rotationFwd.toXNAVector());
-            return new Matrix(rotationFwd.X, rotationFwd.Y, rotationFwd.Z, 0f, right.X, right.Y, right.Z, 0f, rotationUp.X, rotationUp.Y, rotationUp.Z, 0f, position.X, position.Y, position.Z, 1f);
+            return Utils.CreateWorldMatrix(position, rotationFwd, rotationUp);
         }
 
         public void ClearTrackData()
@@ -2115,6 +2273,8 @@
             this.currentPWBfile = "";
             this.currentWDBfile = "";
             this.currentRABfile = "";
+            this.editingRRBindex = -1;
+            this.selectedRRBPointIndex = -1;
             this.ClearViewerSelection();
         }
 
@@ -2125,7 +2285,46 @@
             direction.Normalize();
             Ray input = new Ray(position, direction);
             float maxValue = float.MaxValue;
-            if ((this.editmode != 1) || (this.pwb is null))
+            if (this.editmode == 2 && this.rrbEditMode)
+            {
+                int selectedPathIndex = -1;
+                int selectedPointIndex = -1;
+                for (int pathIndex = 0; pathIndex < this.rrbs.Count; pathIndex++)
+                {
+                    RRBFile rrb = this.rrbs[pathIndex];
+                    if (rrb?.display != true || rrb.points == null)
+                    {
+                        continue;
+                    }
+
+                    for (int pointIndex = 0; pointIndex < rrb.points.Count; pointIndex++)
+                    {
+                        Vector3 markerPosition = rrb.points[pointIndex].Position;
+                        BoundingBox box = new BoundingBox(markerPosition - new Vector3(9f), markerPosition + new Vector3(9f));
+                        float? hit = input.Intersects(box);
+                        if (hit != null && hit.Value < maxValue)
+                        {
+                            maxValue = hit.Value;
+                            selectedPathIndex = pathIndex;
+                            selectedPointIndex = pointIndex;
+                        }
+                    }
+                }
+
+                if (selectedPathIndex >= 0)
+                {
+                    this.editingRRBindex = selectedPathIndex;
+                    this.selectedRRBPointIndex = selectedPointIndex;
+                    this.selectedViewerObject = ViewerSelectionType.None;
+                    this.form.SelectRrbNode(selectedPathIndex, selectedPointIndex);
+                }
+                else
+                {
+                    this.selectedRRBPointIndex = -1;
+                    this.form.SelectRrbNode(this.editingRRBindex, -1);
+                }
+            }
+            else if ((this.editmode != 1) || (this.pwb is null))
             {
                 ViewerSelectionType selectedType = ViewerSelectionType.None;
                 int selectedIndex = -1;

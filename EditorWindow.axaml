@@ -145,9 +145,9 @@
             </StackPanel>
             <CheckBox x:Name="SkyboxCollisionCheckbox" Content="Show Collision" IsCheckedChanged="SkyboxCollision_Changed"/>
             <Separator/>
-            <TextBlock Text="SKB Unknown Fields" FontWeight="Bold"/>
+            <TextBlock Text="Skybox Parameters" FontWeight="Bold"/>
             <StackPanel Orientation="Horizontal" Spacing="4">
-              <CheckBox x:Name="SkyboxFloatCheckbox" Content="Float:"/>
+              <CheckBox x:Name="SkyboxFloatCheckbox" Content="Horizon offset:"/>
               <TextBox x:Name="SkyboxFloatBox" Width="80"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="4">
@@ -217,24 +217,50 @@
           <DockPanel>
             <ListBox x:Name="RRBListView" DockPanel.Dock="Top" Height="200"
                      SelectionChanged="RRBList_SelectionChanged"/>
-            <ListBox x:Name="RRBNodeListBox"/>
+            <ListBox x:Name="RRBNodeListBox" SelectionChanged="RRBNodeList_SelectionChanged"/>
           </DockPanel>
         </DockPanel>
       </TabItem>
 
       <!-- Triggers Tab -->
       <TabItem Header="Triggers">
-        <StackPanel Margin="8" Spacing="6">
-          <TextBlock Text="Trigger Display" FontWeight="Bold"/>
-          <CheckBox x:Name="TriggerEnvironmentCheckBox" Content="Environment Trigger"
-                    IsCheckedChanged="TriggerDisplay_Changed"/>
-          <TextBlock x:Name="TriggerEnvironmentStatusLabel" FontSize="11" TextWrapping="Wrap"/>
-          <CheckBox x:Name="TriggerMainCheckBox" Content="Main Trigger"
-                    IsCheckedChanged="TriggerDisplay_Changed"/>
-          <TextBlock x:Name="TriggerMainStatusLabel" FontSize="11" TextWrapping="Wrap"/>
-          <TextBlock x:Name="TriggerHelpLabel" FontSize="11" TextWrapping="Wrap"
-                     Text="Triggers are loaded automatically with a track (RAB file)."/>
-        </StackPanel>
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Spacing="6">
+            <TextBlock Text="Trigger Display" FontWeight="Bold"/>
+            <CheckBox x:Name="TriggerEnvironmentCheckBox" Content="Environment Trigger"
+                      IsCheckedChanged="TriggerDisplay_Changed"/>
+            <TextBlock x:Name="TriggerEnvironmentStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+            <CheckBox x:Name="TriggerMainCheckBox" Content="Main Trigger"
+                      IsCheckedChanged="TriggerDisplay_Changed"/>
+            <TextBlock x:Name="TriggerMainStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+            <Grid ColumnDefinitions="72,42,56,58,58,58,48,*" Margin="2,4,0,0">
+              <TextBlock Grid.Column="0" Text="Source" FontWeight="Bold" FontSize="11" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="1" Text="#" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="2" Text="Class" FontWeight="Bold" FontSize="11" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="3" Text="X" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="4" Text="Y" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="5" Text="Z" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="6" Text="Radius" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+              <TextBlock Grid.Column="7" Text="Name" FontWeight="Bold" FontSize="11"/>
+            </Grid>
+          </StackPanel>
+          <ListBox x:Name="TriggerListBox" Margin="0,8,0,0">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:TriggerEntry">
+                <Grid ColumnDefinitions="72,42,56,58,58,58,48,*" Margin="2,1">
+                  <TextBlock Grid.Column="0" Text="{Binding Source}" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="1" Text="{Binding IndexText}" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Class}" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="3" Text="{Binding XText}" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="4" Text="{Binding YText}" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="5" Text="{Binding ZText}" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="6" Text="{Binding RadiusText}" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                  <TextBlock Grid.Column="7" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
       </TabItem>
 
       <!-- Static Objects Tab -->

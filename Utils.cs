@@ -155,14 +155,65 @@
             return current;
         }
 
-        private static Matrix CreateWorldMatrix(LRVector3 position, LRVector3 rotationFwd, LRVector3 rotationUp)
+        public static Matrix CreateWorldMatrix(LRVector3 position, LRVector3 rotationFwd, LRVector3 rotationUp)
         {
-            Vector3 right = Vector3.Cross(rotationUp.toXNAVector(), rotationFwd.toXNAVector());
-            return new Matrix(rotationFwd.X, rotationFwd.Y, rotationFwd.Z, 0f, right.X, right.Y, right.Z, 0f, rotationUp.X, rotationUp.Y, rotationUp.Z, 0f, position.X, position.Y, position.Z, 1f);
+            Vector3 forward = rotationFwd?.toXNAVector() ?? Vector3.UnitX;
+            Vector3 up = rotationUp?.toXNAVector() ?? Vector3.UnitZ;
+            float forwardLength = forward.Length();
+            float upLength = up.Length();
+            Vector3 forwardDir = forwardLength > EPSILON ? forward / forwardLength : Vector3.UnitX;
+            Vector3 upDir = upLength > EPSILON ? up / upLength : Vector3.UnitZ;
+            float rightScale = 1f;
+            if (forwardLength > EPSILON && upLength > EPSILON)
+            {
+                rightScale = (forwardLength + upLength) * 0.5f;
+            }
+            else if (forwardLength > EPSILON)
+            {
+                rightScale = forwardLength;
+            }
+            else if (upLength > EPSILON)
+            {
+                rightScale = upLength;
+            }
+
+            Vector3 right = Vector3.Cross(upDir, forwardDir);
+            if (right.LengthSquared() <= EPSILON)
+            {
+                right = Vector3.UnitY;
+            }
+            else
+            {
+                right.Normalize();
+            }
+            right *= rightScale;
+
+            Vector3 translation = position?.toXNAVector() ?? Vector3.Zero;
+            return new Matrix(
+                forward.X, forward.Y, forward.Z, 0f,
+                right.X, right.Y, right.Z, 0f,
+                up.X, up.Y, up.Z, 0f,
+                translation.X, translation.Y, translation.Z, 1f);
         }
 
-        public static VertexPTC[] GenerateSKBMesh(Color color1, Color color2, Color color3) =>
-            new VertexPTC[] { new VertexPTC(new Vector3(10f, 0f, -5f), color1), new VertexPTC(new Vector3(-10f, 0f, -5f), color1), new VertexPTC(new Vector3(10f, 0f, 2.5f), color2), new VertexPTC(new Vector3(-10f, 0f, 2.5f), color2), new VertexPTC(new Vector3(10f, 0f, 10f), color3), new VertexPTC(new Vector3(-10f, 0f, 10f), color3) };
+        public static VertexPTC[] GenerateSKBMesh(Color color1, Color color2, Color color3, float? horizonOffset = null)
+        {
+            float horizonZ = 2.5f;
+            if (horizonOffset.HasValue)
+            {
+                horizonZ = MathHelper.Clamp(horizonZ + horizonOffset.Value * 0.1f, -4.75f, 9.75f);
+            }
+
+            return new VertexPTC[]
+            {
+                new VertexPTC(new Vector3(10f, 0f, -5f), color1),
+                new VertexPTC(new Vector3(-10f, 0f, -5f), color1),
+                new VertexPTC(new Vector3(10f, 0f, horizonZ), color2),
+                new VertexPTC(new Vector3(-10f, 0f, horizonZ), color2),
+                new VertexPTC(new Vector3(10f, 0f, 10f), color3),
+                new VertexPTC(new Vector3(-10f, 0f, 10f), color3)
+            };
+        }
 
         public static string getGamedir(string modelpath)
         {
@@ -339,4 +390,3 @@
 
     }
 }
-
