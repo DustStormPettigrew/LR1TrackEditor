@@ -713,7 +713,7 @@
             return true;
         }
 
-        private static Microsoft.Xna.Framework.Color LightenColor(Microsoft.Xna.Framework.Color color, float amount)
+        internal static Microsoft.Xna.Framework.Color LightenColor(Microsoft.Xna.Framework.Color color, float amount)
         {
             byte Lighten(byte channel) => (byte)Math.Clamp((int)Math.Round(channel + ((255 - channel) * amount)), 0, 255);
             return new Microsoft.Xna.Framework.Color(Lighten(color.R), Lighten(color.G), Lighten(color.B));
@@ -725,7 +725,7 @@
             return new Microsoft.Xna.Framework.Color(Darken(color.R), Darken(color.G), Darken(color.B));
         }
 
-        private static Microsoft.Xna.Framework.Color GetNpcBaseColor(int racerIndex)
+        internal static Microsoft.Xna.Framework.Color GetNpcBaseColor(int racerIndex)
         {
             switch (racerIndex)
             {

@@ -17,7 +17,8 @@
         None,
         PowerupBrick,
         StartPosition,
-        Checkpoint
+        Checkpoint,
+        SceneObject
     }
 
     public class GameView : Game
@@ -86,6 +87,7 @@
         public Dictionary<WDB, List<LoadedSdbDefinition>> sceneSdbs = new Dictionary<WDB, List<LoadedSdbDefinition>>();
         private readonly HashSet<string> animationDiagnosticKeys = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
         public List<AnimatedObjectEntry> animatedObjects = new List<AnimatedObjectEntry>();
+        public List<SceneObjectEntry> sceneObjects = new List<SceneObjectEntry>();
         public Dictionary<string, AnimatedObjectPlayback> animatedObjectPlaybacks = new Dictionary<string, AnimatedObjectPlayback>(StringComparer.InvariantCultureIgnoreCase);
         public List<RRBFile> rrbs = new List<RRBFile>();
         public int editingRRBindex = -1;
@@ -114,6 +116,7 @@
         public ViewerSelectionType selectedViewerObject = ViewerSelectionType.None;
         public int selectedStartPositionKey = -1;
         public int selectedCheckpointIndex = -1;
+        public string selectedSceneObjectId = string.Empty;
         private float totalElapsedSeconds = 0f;
 
         public GameView()
@@ -301,23 +304,27 @@
                     if (!flag)
                     {
                         bool selectedPath = rrbIndex == this.editingRRBindex;
-                        VertexPTC[] pathPoints = selectedPath
-                            ? BuildPulsedPathPoints(current.points, current.color, this.totalElapsedSeconds)
-                            : current.points.ToArray();
-                        foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
-                        {
-                            pass.Apply();
-                            base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, pathPoints, 0, pathPoints.Length - 1, VertexPTC.VertexDeclaration);
-                        }
-
                         if (selectedPath)
                         {
-                            DrawSelectedRrbPathHalo(current, this.totalElapsedSeconds);
+                            DrawSelectedRrbPath(current, this.totalElapsedSeconds);
+                        }
+                        else
+                        {
+                            VertexPTC[] pathPoints = current.points.ToArray();
+                            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+                            {
+                                pass.Apply();
+                                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, pathPoints, 0, pathPoints.Length - 1, VertexPTC.VertexDeclaration);
+                            }
                         }
 
                         if (selectedPath && this.editmode == 2 && this.rrbEditMode)
                         {
                             DrawRrbNodeMarkers(current, this.selectedRRBPointIndex, this.totalElapsedSeconds);
+                        }
+                        else if (selectedPath)
+                        {
+                            DrawRrbSecondaryPoseMarker(current, this.selectedRRBPointIndex, this.totalElapsedSeconds);
                         }
                     }
                 }
@@ -374,43 +381,21 @@
             // Draw SPB start positions
             if (this.spb != null && this.doDrawSPB && this.spb.StartPositions != null)
             {
-                List<Vector3> positions = new List<Vector3>();
-                List<Vector3> directions = new List<Vector3>();
                 foreach (var kvp in this.spb.StartPositions)
                 {
                     SPB_StartPosition sp = kvp.Value;
-                    positions.Add(new Vector3(sp.Position.X, sp.Position.Y, sp.Position.Z));
+                    Vector3 startPosition = new Vector3(sp.Position.X, sp.Position.Y, sp.Position.Z);
+                    Microsoft.Xna.Framework.Color racerColor = Loader.GetNpcBaseColor(kvp.Key);
+                    DrawPositionMarkers(new List<Vector3> { startPosition }, racerColor, 5f);
+
                     if (sp.Orientation != null && sp.Orientation.Length >= 3)
                     {
-                        directions.Add(new Vector3(sp.Orientation[0], sp.Orientation[1], sp.Orientation[2]));
+                        DrawVectorLine(startPosition, new Vector3(sp.Orientation[0], sp.Orientation[1], sp.Orientation[2]), racerColor, 16f);
                     }
-                    else
+
+                    if (sp.Orientation != null && sp.Orientation.Length >= 6)
                     {
-                        directions.Add(Vector3.Zero);
-                    }
-                }
-                DrawPositionMarkers(positions, new Microsoft.Xna.Framework.Color(0, 255, 0), 5f);
-                // Draw direction lines from start positions
-                if (directions.Count == positions.Count)
-                {
-                    this.basicEffect.TextureEnabled = false;
-                    this.basicEffect.VertexColorEnabled = true;
-                    List<VertexPTC> dirLines = new List<VertexPTC>();
-                    for (int i = 0; i < positions.Count; i++)
-                    {
-                        if (directions[i] != Vector3.Zero)
-                        {
-                            dirLines.Add(new VertexPTC(positions[i], new Microsoft.Xna.Framework.Color(0, 200, 0)));
-                            dirLines.Add(new VertexPTC(positions[i] + directions[i] * 15f, new Microsoft.Xna.Framework.Color(0, 200, 0)));
-                        }
-                    }
-                    if (dirLines.Count >= 2)
-                    {
-                        foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
-                        {
-                            pass.Apply();
-                            base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, dirLines.ToArray(), 0, dirLines.Count / 2, VertexPTC.VertexDeclaration);
-                        }
+                        DrawVectorLine(startPosition, new Vector3(sp.Orientation[3], sp.Orientation[4], sp.Orientation[5]), Loader.LightenColor(racerColor, 0.45f), 12f);
                     }
                 }
             }
@@ -526,7 +511,7 @@
             if (selectedViewerPosition != null)
             {
                 Microsoft.Xna.Framework.Color selectionColor = this.selectedViewerObject == ViewerSelectionType.StartPosition
-                    ? new Microsoft.Xna.Framework.Color(0, 255, 0)
+                    ? Loader.GetNpcBaseColor(this.selectedStartPositionKey)
                     : new Microsoft.Xna.Framework.Color(255, 255, 0);
                 this.DrawPositionMarkers(new List<Vector3> { selectedViewerPosition.Value }, selectionColor, 12f);
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
@@ -571,7 +556,7 @@
             return result;
         }
 
-        private void DrawSelectedRrbPathHalo(RRBFile rrb, float seconds)
+        private void DrawSelectedRrbPath(RRBFile rrb, float seconds)
         {
             if (rrb?.points == null || rrb.points.Count < 2)
             {
@@ -580,27 +565,41 @@
 
             Microsoft.Xna.Framework.Color pulseColor = PulseColor(rrb.color, seconds);
             float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
-            float size = 1.5f + pulse * 3.5f;
+            float thickness = 1.75f + pulse * 5.25f;
+            float stretch = 1f + pulse * 0.035f;
+            Vector3 center = Vector3.Zero;
+            for (int i = 0; i < rrb.points.Count; i++)
+            {
+                center += rrb.points[i].Position;
+            }
+            center /= rrb.points.Count;
+
             Vector3[] offsets = new[]
             {
-                new Vector3(size, 0f, 0f),
-                new Vector3(-size, 0f, 0f),
-                new Vector3(0f, size, 0f),
-                new Vector3(0f, -size, 0f)
+                Vector3.Zero,
+                new Vector3(thickness, 0f, 0f),
+                new Vector3(-thickness, 0f, 0f),
+                new Vector3(0f, thickness, 0f),
+                new Vector3(0f, -thickness, 0f),
+                new Vector3(thickness * 0.7f, thickness * 0.7f, 0f),
+                new Vector3(-thickness * 0.7f, thickness * 0.7f, 0f),
+                new Vector3(thickness * 0.7f, -thickness * 0.7f, 0f),
+                new Vector3(-thickness * 0.7f, -thickness * 0.7f, 0f)
             };
 
             foreach (Vector3 offset in offsets)
             {
-                VertexPTC[] halo = new VertexPTC[rrb.points.Count];
+                VertexPTC[] path = new VertexPTC[rrb.points.Count];
                 for (int i = 0; i < rrb.points.Count; i++)
                 {
-                    halo[i] = new VertexPTC(rrb.points[i].Position + offset, pulseColor);
+                    Vector3 stretchedPosition = center + ((rrb.points[i].Position - center) * stretch);
+                    path[i] = new VertexPTC(stretchedPosition + offset, pulseColor);
                 }
 
                 foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
                 {
                     pass.Apply();
-                    base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, halo, 0, halo.Length - 1, VertexPTC.VertexDeclaration);
+                    base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, path, 0, path.Length - 1, VertexPTC.VertexDeclaration);
                 }
             }
         }
@@ -620,6 +619,69 @@
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
                 this.DrawMoveArrows(rrb.points[selectedPointIndex].Position);
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+            }
+
+            DrawRrbSecondaryPoseMarker(rrb, selectedPointIndex, seconds);
+        }
+
+        private void DrawRrbSecondaryPoseMarker(RRBFile rrb, int selectedPointIndex, float seconds)
+        {
+            if (rrb == null)
+            {
+                return;
+            }
+
+            Microsoft.Xna.Framework.Color secondaryColor = new Microsoft.Xna.Framework.Color(255, 176, 48);
+            float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
+            Vector3 position = rrb.SecondaryPosition;
+            DrawPositionMarkers(new List<Vector3> { position }, secondaryColor, selectedPointIndex == RRBFile.SecondaryPosePointIndex ? 12f + pulse * 4f : 6f);
+            DrawQuaternionVector(position, rrb.rrbfile.SecondaryRotation, secondaryColor, 18f);
+            if (selectedPointIndex == RRBFile.SecondaryPosePointIndex)
+            {
+                base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
+                this.DrawMoveArrows(position);
+                base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+            }
+        }
+
+        private void DrawQuaternionVector(Vector3 position, LRQuaternion rotation, Microsoft.Xna.Framework.Color color, float length)
+        {
+            if (rotation == null)
+            {
+                return;
+            }
+
+            Quaternion quaternion = new Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W);
+            Vector3 direction = Vector3.Transform(Vector3.UnitX, quaternion);
+            if (direction.LengthSquared() <= 1E-05f)
+            {
+                return;
+            }
+
+            direction.Normalize();
+            DrawVectorLine(position, direction, color, length);
+        }
+
+        private void DrawVectorLine(Vector3 position, Vector3 direction, Microsoft.Xna.Framework.Color color, float length)
+        {
+            if (direction.LengthSquared() <= 1E-05f)
+            {
+                return;
+            }
+
+            direction.Normalize();
+            VertexPTC[] line =
+            {
+                new VertexPTC(position, color),
+                new VertexPTC(position + direction * length, color)
+            };
+
+            this.basicEffect.TextureEnabled = false;
+            this.basicEffect.VertexColorEnabled = true;
+            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, line, 0, 1, VertexPTC.VertexDeclaration);
             }
         }
 
@@ -1190,12 +1252,13 @@
             this.selectedStartPositionKey = -1;
             this.selectedCheckpointIndex = -1;
             this.selectedRRBPointIndex = -1;
+            this.selectedSceneObjectId = string.Empty;
         }
 
         public bool HasDraggableSelection()
         {
             return ((this.editmode == 1) && (this.SelectedBrickIndices.Count > 0)) ||
-                   ((this.editmode == 2) && this.rrbEditMode && this.editingRRBindex >= 0 && this.selectedRRBPointIndex >= 0) ||
+                   ((this.editmode == 2) && this.rrbEditMode && this.editingRRBindex >= 0 && this.selectedRRBPointIndex != -1) ||
                    (this.selectedViewerObject != ViewerSelectionType.None);
         }
 
@@ -1205,12 +1268,14 @@
                 this.rrbEditMode &&
                 this.editingRRBindex >= 0 &&
                 this.editingRRBindex < this.rrbs.Count &&
-                this.selectedRRBPointIndex >= 0)
+                this.selectedRRBPointIndex != -1)
             {
                 RRBFile rrb = this.rrbs[this.editingRRBindex];
-                if (rrb?.points != null && this.selectedRRBPointIndex < rrb.points.Count)
+                if (rrb != null &&
+                    (this.selectedRRBPointIndex == RRBFile.SecondaryPosePointIndex ||
+                     (rrb.points != null && this.selectedRRBPointIndex >= 0 && this.selectedRRBPointIndex < rrb.points.Count)))
                 {
-                    return rrb.GetDisplayPointPosition(this.selectedRRBPointIndex);
+                    return rrb.GetEditablePointPosition(this.selectedRRBPointIndex);
                 }
             }
 
@@ -1231,6 +1296,11 @@
                 return new Vector3(position.X, position.Y, position.Z);
             }
 
+            if (this.selectedViewerObject == ViewerSelectionType.SceneObject)
+            {
+                return this.GetSceneObjectPosition(this.selectedSceneObjectId);
+            }
+
             return null;
         }
 
@@ -1240,7 +1310,7 @@
                 this.rrbEditMode &&
                 this.editingRRBindex >= 0 &&
                 this.editingRRBindex < this.rrbs.Count &&
-                this.selectedRRBPointIndex >= 0)
+                this.selectedRRBPointIndex != -1)
             {
                 Vector3 move = Vector3.Zero;
                 if (axis == 1)
@@ -1256,7 +1326,7 @@
                     move.Z = delta;
                 }
 
-                this.rrbs[this.editingRRBindex].MoveDisplayPoint(this.selectedRRBPointIndex, move);
+                this.rrbs[this.editingRRBindex].MoveEditablePoint(this.selectedRRBPointIndex, move);
                 this.form.RefreshSelectedRrbNode();
             }
             else if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
@@ -1298,6 +1368,24 @@
                 }
                 this.cpb.Checkpoints[this.selectedCheckpointIndex].Location = position;
             }
+            else if (this.selectedViewerObject == ViewerSelectionType.SceneObject)
+            {
+                Vector3 move = Vector3.Zero;
+                if (axis == 1)
+                {
+                    move.X = delta;
+                }
+                else if (axis == 2)
+                {
+                    move.Y = delta;
+                }
+                else if (axis == 3)
+                {
+                    move.Z = delta;
+                }
+
+                this.MoveSceneObject(this.selectedSceneObjectId, move);
+            }
         }
 
         private string GetScenePath(WDB scene)
@@ -1311,11 +1399,107 @@
             return string.IsNullOrWhiteSpace(scenePath) ? "Scene" : Path.GetFileNameWithoutExtension(scenePath);
         }
 
-        private string GetAnimatedObjectId(WDB scene, string objectName)
+        private string GetAnimatedObjectId(WDB scene, string objectName, AnimatedObjectType objectType)
         {
             string scenePath = this.GetScenePath(scene);
             string sceneName = this.GetSceneName(scene);
-            return (scenePath ?? sceneName) + "::" + objectName;
+            return (scenePath ?? sceneName) + "::" + objectType + "::" + objectName;
+        }
+
+        private SceneObjectEntry GetSelectedSceneObject()
+        {
+            if (string.IsNullOrWhiteSpace(this.selectedSceneObjectId))
+            {
+                return null;
+            }
+
+            return this.sceneObjects.FirstOrDefault(entry =>
+                string.Equals(entry.Id, this.selectedSceneObjectId, StringComparison.InvariantCultureIgnoreCase));
+        }
+
+        private Vector3? GetSceneObjectPosition(string objectId)
+        {
+            SceneObjectEntry entry = this.sceneObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, objectId, StringComparison.InvariantCultureIgnoreCase));
+            if (entry == null)
+            {
+                return null;
+            }
+
+            LRVector3 position = GetSceneObjectPosition(entry);
+            return position == null ? null : new Vector3(position.X, position.Y, position.Z);
+        }
+
+        private static LRVector3 GetSceneObjectPosition(SceneObjectEntry entry)
+        {
+            return entry?.Model switch
+            {
+                WDB_StaticModel model => model.Position,
+                WDB_BDBModel model => model.Position,
+                WDB_AnimatedModel model => model.Position,
+                _ => null
+            };
+        }
+
+        private static void SetSceneObjectPosition(SceneObjectEntry entry, LRVector3 position)
+        {
+            switch (entry?.Model)
+            {
+                case WDB_StaticModel model:
+                    model.Position = position;
+                    break;
+                case WDB_BDBModel model:
+                    model.Position = position;
+                    break;
+                case WDB_AnimatedModel model:
+                    model.Position = position;
+                    break;
+            }
+        }
+
+        private static LRVector3 GetSceneObjectForward(SceneObjectEntry entry)
+        {
+            return entry?.Model switch
+            {
+                WDB_StaticModel model => model.RotationFwd,
+                WDB_BDBModel model => model.RotationFwd,
+                WDB_AnimatedModel model => model.RotationFwd,
+                _ => null
+            };
+        }
+
+        private static LRVector3 GetSceneObjectUp(SceneObjectEntry entry)
+        {
+            return entry?.Model switch
+            {
+                WDB_StaticModel model => model.RotationUp,
+                WDB_BDBModel model => model.RotationUp,
+                WDB_AnimatedModel model => model.RotationUp,
+                _ => null
+            };
+        }
+
+        private void MoveSceneObject(string objectId, Vector3 delta)
+        {
+            SceneObjectEntry entry = this.sceneObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, objectId, StringComparison.InvariantCultureIgnoreCase));
+            if (entry == null)
+            {
+                return;
+            }
+
+            LRVector3 position = GetSceneObjectPosition(entry) ?? new LRVector3();
+            position.X += delta.X;
+            position.Y += delta.Y;
+            position.Z += delta.Z;
+            SetSceneObjectPosition(entry, position);
+
+            AnimatedObjectEntry animatedEntry = this.animatedObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, entry.Id, StringComparison.InvariantCultureIgnoreCase));
+            if (animatedEntry != null)
+            {
+                animatedEntry.WorldMatrix = CreateWorldMatrix(position, GetSceneObjectForward(entry), GetSceneObjectUp(entry));
+            }
         }
 
         private List<string> GetModelMaterialNames(string modelName)
@@ -1398,9 +1582,87 @@
             return count;
         }
 
+        public void RebuildSceneObjects()
+        {
+            this.sceneObjects.Clear();
+            List<WDB> scenes = new List<WDB>();
+            if (this.wdb != null)
+            {
+                scenes.Add(this.wdb);
+            }
+            scenes.AddRange(this.extraWdbScenes.Where(scene => scene != null));
+
+            foreach (WDB scene in scenes)
+            {
+                string scenePath = this.GetScenePath(scene);
+                string sceneName = this.GetSceneName(scene);
+
+                void AddEntry(string objectName, string modelName, AnimatedObjectType objectType, object model)
+                {
+                    if (string.IsNullOrWhiteSpace(objectName))
+                    {
+                        return;
+                    }
+
+                    this.sceneObjects.Add(new SceneObjectEntry
+                    {
+                        Id = this.GetAnimatedObjectId(scene, objectName, objectType),
+                        ObjectName = objectName,
+                        SceneName = sceneName,
+                        ModelName = modelName ?? string.Empty,
+                        SourcePath = scenePath ?? string.Empty,
+                        Scene = scene,
+                        ObjectType = objectType,
+                        Model = model
+                    });
+                }
+
+                foreach (KeyValuePair<string, WDB_StaticModel> current in scene.StaticModels)
+                {
+                    string modelName = string.Empty;
+                    if (current.Value?.ModelRef != null &&
+                        current.Value.ModelRef.IndexGDB >= 0 &&
+                        current.Value.ModelRef.IndexGDB < scene.GDBs.Length)
+                    {
+                        modelName = scene.GDBs[current.Value.ModelRef.IndexGDB];
+                    }
+
+                    AddEntry(current.Key, modelName, AnimatedObjectType.StaticModel, current.Value);
+                }
+
+                foreach (KeyValuePair<string, WDB_BDBModel> current in scene.BDBModels)
+                {
+                    string modelName = string.Empty;
+                    if (current.Value?.ModelRef != null &&
+                        current.Value.ModelRef.IndexGDB >= 0 &&
+                        current.Value.ModelRef.IndexGDB < scene.GDBs.Length)
+                    {
+                        modelName = scene.GDBs[current.Value.ModelRef.IndexGDB];
+                    }
+
+                    AddEntry(current.Key, modelName, AnimatedObjectType.BdbModel, current.Value);
+                }
+
+                foreach (KeyValuePair<string, WDB_AnimatedModel> current in scene.AnimatedModels)
+                {
+                    string modelName = string.Empty;
+                    if (current.Value?.ModelRef != null &&
+                        current.Value.ModelRef.IndexGDB.HasValue &&
+                        current.Value.ModelRef.IndexGDB.Value >= 0 &&
+                        current.Value.ModelRef.IndexGDB.Value < scene.GDBs.Length)
+                    {
+                        modelName = scene.GDBs[current.Value.ModelRef.IndexGDB.Value];
+                    }
+
+                    AddEntry(current.Key, modelName, AnimatedObjectType.AnimatedModel, current.Value);
+                }
+            }
+        }
+
         public void RebuildAnimatedObjects()
         {
             this.animatedObjects.Clear();
+            HashSet<string> addedIds = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
             List<WDB> scenes = new List<WDB>();
             if (this.wdb != null)
             {
@@ -1430,7 +1692,7 @@
 
                     AnimatedObjectEntry entry = new AnimatedObjectEntry
                     {
-                        Id = this.GetAnimatedObjectId(scene, objectName),
+                        Id = this.GetAnimatedObjectId(scene, objectName, objectType),
                         ObjectName = objectName,
                         SceneName = sceneName,
                         ModelName = modelName,
@@ -1477,6 +1739,11 @@
                     }
 
                     if (entry.AvailableAnimations.Count == 0)
+                    {
+                        return;
+                    }
+
+                    if (!addedIds.Add(entry.Id))
                     {
                         return;
                     }
@@ -2158,7 +2425,7 @@
                     }
 
                     referencedGdbIndices.Add(gdbIndex);
-                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key), StringComparison.InvariantCultureIgnoreCase));
+                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key, AnimatedObjectType.StaticModel), StringComparison.InvariantCultureIgnoreCase));
                     this.models[gdbName].Draw(this, this.basicEffect, entry?.WorldMatrix ?? CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp), null, this.GetAnimatedMaterialOverrides(entry));
                 }
 
@@ -2182,7 +2449,7 @@
                     }
 
                     referencedGdbIndices.Add(gdbIndex);
-                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key), StringComparison.InvariantCultureIgnoreCase));
+                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key, AnimatedObjectType.BdbModel), StringComparison.InvariantCultureIgnoreCase));
                     this.models[gdbName].Draw(this, this.basicEffect, entry?.WorldMatrix ?? CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp), null, this.GetAnimatedMaterialOverrides(entry));
                 }
 
@@ -2216,7 +2483,7 @@
                         continue;
                     }
 
-                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key), StringComparison.InvariantCultureIgnoreCase));
+                    AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key, AnimatedObjectType.AnimatedModel), StringComparison.InvariantCultureIgnoreCase));
                     Matrix worldMatrix = entry == null
                         ? CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp)
                         : this.GetAnimatedObjectMatrix(entry);
@@ -2270,6 +2537,9 @@
                 DisposeModelBuffers(collisionModel?.Model);
             }
             this.collisionModels.Clear();
+            this.sceneObjects.Clear();
+            this.animatedObjects.Clear();
+            this.animatedObjectPlaybacks.Clear();
             this.currentPWBfile = "";
             this.currentWDBfile = "";
             this.currentRABfile = "";
@@ -2308,6 +2578,16 @@
                             selectedPathIndex = pathIndex;
                             selectedPointIndex = pointIndex;
                         }
+                    }
+
+                    Vector3 secondaryPosition = rrb.SecondaryPosition;
+                    BoundingBox secondaryBox = new BoundingBox(secondaryPosition - new Vector3(9f), secondaryPosition + new Vector3(9f));
+                    float? secondaryHit = input.Intersects(secondaryBox);
+                    if (secondaryHit != null && secondaryHit.Value < maxValue)
+                    {
+                        maxValue = secondaryHit.Value;
+                        selectedPathIndex = pathIndex;
+                        selectedPointIndex = RRBFile.SecondaryPosePointIndex;
                     }
                 }
 

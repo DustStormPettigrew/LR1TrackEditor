@@ -10,9 +10,26 @@
         Closing="Window_Closing">
 
   <DockPanel>
+    <DockPanel.Styles>
+      <Style Selector="Button">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Padding" Value="5,2"/>
+      </Style>
+    </DockPanel.Styles>
 
     <!-- Menu -->
-    <Menu DockPanel.Dock="Top">
+    <Menu DockPanel.Dock="Top"
+          FontSize="12"
+          MinHeight="22"
+          Padding="0">
+      <Menu.Styles>
+        <Style Selector="MenuItem">
+          <Setter Property="FontSize" Value="12"/>
+          <Setter Property="Padding" Value="6,2"/>
+          <Setter Property="MinHeight" Value="22"/>
+        </Style>
+      </Menu.Styles>
       <MenuItem Header="_File">
         <MenuItem Header="_Open... (Ctrl+O)" Click="MenuOpen_Click"/>
         <Separator/>
@@ -67,7 +84,7 @@
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" BorderBrush="#808080" BorderThickness="1" Margin="4">
-        <local:GameSurfaceHost x:Name="GameSurface"/>
+        <local:GameSurfaceHost x:Name="GameSurface" Focusable="True"/>
       </Border>
 
       <DockPanel Grid.Column="1">
@@ -76,7 +93,28 @@
                 Margin="4,2" HorizontalAlignment="Left"/>
 
         <!-- Main tab control -->
-        <TabControl x:Name="MainTabControl" Margin="4">
+        <TabControl x:Name="MainTabControl"
+                    Margin="4"
+                    FontSize="12"
+                    Padding="0">
+          <TabControl.Styles>
+            <Style Selector="TabItem">
+              <Setter Property="FontSize" Value="12"/>
+              <Setter Property="FontWeight" Value="Normal"/>
+              <Setter Property="Padding" Value="8,3"/>
+              <Setter Property="Margin" Value="1,2,1,0"/>
+              <Setter Property="MinHeight" Value="26"/>
+              <Setter Property="Background" Value="#ECECEC"/>
+              <Setter Property="BorderBrush" Value="#B8B8B8"/>
+              <Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style Selector="TabItem:selected">
+              <Setter Property="FontWeight" Value="SemiBold"/>
+              <Setter Property="Background" Value="#DCEBFF"/>
+              <Setter Property="BorderBrush" Value="#2D7DCE"/>
+              <Setter Property="BorderThickness" Value="1,1,1,2"/>
+            </Style>
+          </TabControl.Styles>
 
       <!-- General Tab -->
       <TabItem Header="General">
@@ -214,11 +252,39 @@
             </StackPanel>
             <TextBlock Text="(Right-click list for context menu)" FontSize="11"/>
           </StackPanel>
-          <DockPanel>
-            <ListBox x:Name="RRBListView" DockPanel.Dock="Top" Height="200"
-                     SelectionChanged="RRBList_SelectionChanged"/>
-            <ListBox x:Name="RRBNodeListBox" SelectionChanged="RRBNodeList_SelectionChanged"/>
-          </DockPanel>
+          <Grid RowDefinitions="Auto,2*,Auto,3*" Margin="0,2,0,0">
+            <TextBlock Grid.Row="0" Text="RRB entries" FontWeight="Bold" Margin="4,0,4,2"/>
+            <Border Grid.Row="1" BorderBrush="#606060" BorderThickness="1" Margin="0,0,0,6">
+              <ListBox x:Name="RRBListView" SelectionChanged="RRBList_SelectionChanged">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="local:RrbEntry">
+                    <Grid ColumnDefinitions="*,64,64,64" Margin="4,2">
+                      <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Grid.Column="1" Text="{Binding ActiveStartText}" HorizontalAlignment="Right"/>
+                      <TextBlock Grid.Column="2" Text="{Binding PointCountText}" HorizontalAlignment="Right"/>
+                      <TextBlock Grid.Column="3" Text="{Binding NodeCountText}" HorizontalAlignment="Right"/>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Border>
+            <TextBlock Grid.Row="2" Text="Selected RRB positions and nodes" FontWeight="Bold" Margin="4,0,4,2"/>
+            <Border Grid.Row="3" BorderBrush="#606060" BorderThickness="1">
+              <ListBox x:Name="RRBNodeListBox" SelectionChanged="RRBNodeList_SelectionChanged">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="local:RrbNodeEntry">
+                    <Grid ColumnDefinitions="96,*,58,58,58" Margin="4,2">
+                      <TextBlock Grid.Column="0" Text="{Binding Kind}" FontWeight="Bold"/>
+                      <TextBlock Grid.Column="1" Text="{Binding NativeNodeIndex}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Grid.Column="2" Text="{Binding XText}" HorizontalAlignment="Right"/>
+                      <TextBlock Grid.Column="3" Text="{Binding YText}" HorizontalAlignment="Right"/>
+                      <TextBlock Grid.Column="4" Text="{Binding ZText}" HorizontalAlignment="Right"/>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Border>
+          </Grid>
         </DockPanel>
       </TabItem>
 
@@ -267,7 +333,7 @@
       <TabItem Header="Static Obj">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" x:Name="StaticObjectStatusLabel" Margin="4,2" FontSize="11" TextWrapping="Wrap"/>
-          <ListBox x:Name="StaticObjectListBox"/>
+          <ListBox x:Name="StaticObjectListBox" SelectionChanged="StaticObjectList_SelectionChanged"/>
         </DockPanel>
       </TabItem>
 

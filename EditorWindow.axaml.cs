@@ -79,12 +79,9 @@ namespace LR1TrackEditor
                 m_gameSurfaceInputActive = false;
             };
             MainTabControl.LostFocus += (_, _) => m_tabControlFocused = false;
-            GameSurface.PointerPressed += (_, _) =>
-            {
-                m_gameSurfaceInputActive = true;
-                m_tabControlFocused = false;
-                GameSurface.Focus();
-            };
+            GameSurface.GotFocus += (_, _) => ActivateGameSurfaceInput();
+            GameSurface.PointerPressed += (_, _) => ActivateGameSurfaceInput();
+            GameSurface.PointerWheelChanged += (_, _) => ActivateGameSurfaceInput();
             GameSurface.NativeHandleCreated += (_, _) =>
             {
                 m_gameSurfaceReady.Set();
@@ -157,6 +154,13 @@ namespace LR1TrackEditor
         public bool ContainsFocus => m_containsFocus;
         public bool TabControlFocused => m_tabControlFocused;
         public bool GameSurfaceInputActive => m_containsFocus && m_gameSurfaceInputActive && !m_tabControlFocused;
+
+        private void ActivateGameSurfaceInput()
+        {
+            m_gameSurfaceInputActive = true;
+            m_tabControlFocused = false;
+            GameSurface.Focus();
+        }
 
         private void ConfigureGameSurface(bool reset)
         {
@@ -420,6 +424,7 @@ namespace LR1TrackEditor
             Dispatcher.UIThread.Post(() =>
             {
                 if (m_game == null) return;
+                m_game.RebuildSceneObjects();
                 refreshStaticObjects();
                 m_game.RebuildAnimatedObjects();
                 int animCount = m_game.GetAnimatedSceneModelCount();
@@ -451,32 +456,26 @@ namespace LR1TrackEditor
         public void refreshStaticObjects()
         {
             if (m_game == null) return;
-            var items = new List<string>();
-            var scenes = new List<WDB>();
-            if (m_game.wdb != null) scenes.Add(m_game.wdb);
-            scenes.AddRange(m_game.extraWdbScenes.Where(s => s != null));
-
-            foreach (WDB scene in scenes)
-            {
-                string scenePath = m_game.scenePaths.ContainsKey(scene) ? m_game.scenePaths[scene] : "";
-                string sceneName = string.IsNullOrWhiteSpace(scenePath) ? "Scene" : Path.GetFileNameWithoutExtension(scenePath);
-                foreach (var kv in scene.StaticModels.OrderBy(x => x.Key, StringComparer.InvariantCultureIgnoreCase))
-                {
-                    string modelName = "<none>";
-                    if (kv.Value?.ModelRef != null && kv.Value.ModelRef.IndexGDB >= 0 && kv.Value.ModelRef.IndexGDB < scene.GDBs.Length)
-                        modelName = scene.GDBs[kv.Value.ModelRef.IndexGDB];
-                    items.Add(sceneName + " :: " + kv.Key + " [" + modelName + "]");
-                }
-                foreach (var kv in scene.BDBModels.OrderBy(x => x.Key, StringComparer.InvariantCultureIgnoreCase))
-                {
-                    string modelName = "<none>";
-                    if (kv.Value?.ModelRef != null && kv.Value.ModelRef.IndexGDB >= 0 && kv.Value.ModelRef.IndexGDB < scene.GDBs.Length)
-                        modelName = scene.GDBs[kv.Value.ModelRef.IndexGDB];
-                    items.Add(sceneName + " :: " + kv.Key + " [" + modelName + "]");
-                }
-            }
+            var items = m_game.sceneObjects
+                .Where(item => item.ObjectType != AnimatedObjectType.AnimatedModel)
+                .OrderBy(item => item.SceneName, StringComparer.InvariantCultureIgnoreCase)
+                .ThenBy(item => item.ObjectName, StringComparer.InvariantCultureIgnoreCase)
+                .ToList();
             StaticObjectListBox.ItemsSource = items;
             StaticObjectStatusLabel.Text = items.Count == 0 ? "No static objects loaded." : items.Count.ToString(Ci) + " static objects loaded.";
+        }
+
+        private void StaticObjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null) return;
+            if (StaticObjectListBox.SelectedItem is SceneObjectEntry selectedEntry)
+            {
+                m_game.selectedViewerObject = ViewerSelectionType.SceneObject;
+                m_game.selectedSceneObjectId = selectedEntry.Id;
+                m_game.selectedStartPositionKey = -1;
+                m_game.selectedCheckpointIndex = -1;
+                m_game.selectedRRBPointIndex = -1;
+            }
         }
 
         public void refreshTRB()
@@ -1039,10 +1038,16 @@ namespace LR1TrackEditor
                 if (pathIndex >= 0 && pathIndex < RRBListView.ItemCount)
                     RRBListView.SelectedIndex = pathIndex;
 
-                if (pointIndex >= 0 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes && pointIndex < nodes.Count)
-                    RRBNodeListBox.SelectedIndex = pointIndex;
+                if (pointIndex != -1 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes)
+                {
+                    int rowIndex = nodes.Select((node, index) => new { node, index })
+                        .FirstOrDefault(item => item.node.DisplayPointIndex == pointIndex)?.index ?? -1;
+                    RRBNodeListBox.SelectedIndex = rowIndex;
+                }
                 else
+                {
                     RRBNodeListBox.SelectedIndex = -1;
+                }
             });
         }
 
@@ -1059,16 +1064,30 @@ namespace LR1TrackEditor
 
                 int selectedPoint = m_game.selectedRRBPointIndex;
                 RRBNodeListBox.ItemsSource = BuildRrbNodeEntries(m_game.rrbs[m_game.editingRRBindex]);
-                if (selectedPoint >= 0 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes && selectedPoint < nodes.Count)
-                    RRBNodeListBox.SelectedIndex = selectedPoint;
+                if (selectedPoint != -1 && RRBNodeListBox.ItemsSource is IList<RrbNodeEntry> nodes)
+                {
+                    int rowIndex = nodes.Select((node, index) => new { node, index })
+                        .FirstOrDefault(item => item.node.DisplayPointIndex == selectedPoint)?.index ?? -1;
+                    RRBNodeListBox.SelectedIndex = rowIndex;
+                }
             });
         }
 
         private static List<RrbNodeEntry> BuildRrbNodeEntries(RRBFile p_rrb)
         {
-            return p_rrb.points?
+            List<RrbNodeEntry> entries = p_rrb.points?
                 .Select((p, i) => BuildRrbNodeEntry(p_rrb, p, i))
                 .ToList() ?? new List<RrbNodeEntry>();
+            entries.Add(new RrbNodeEntry
+            {
+                DisplayPointIndex = RRBFile.SecondaryPosePointIndex,
+                Kind = "0x2A",
+                NativeNodeIndex = "secondary position",
+                X = p_rrb.SecondaryPosition.X,
+                Y = p_rrb.SecondaryPosition.Y,
+                Z = p_rrb.SecondaryPosition.Z
+            });
+            return entries;
         }
 
         private static RrbNodeEntry BuildRrbNodeEntry(RRBFile p_rrb, VertexPTC p_point, int p_pathIndex)
@@ -1079,6 +1098,7 @@ namespace LR1TrackEditor
             return new RrbNodeEntry
             {
                 DisplayPointIndex = p_pathIndex,
+                Kind = p_pathIndex == 0 ? "0x29" : "node",
                 NativeNodeIndex = nativeIndex,
                 X = p_point.Position.X,
                 Y = p_point.Position.Y,
@@ -1335,6 +1355,15 @@ namespace LR1TrackEditor
                 return;
             }
 
+            if (m_game != null)
+            {
+                m_game.selectedViewerObject = ViewerSelectionType.SceneObject;
+                m_game.selectedSceneObjectId = selectedEntry.Id;
+                m_game.selectedStartPositionKey = -1;
+                m_game.selectedCheckpointIndex = -1;
+                m_game.selectedRRBPointIndex = -1;
+            }
+
             AnimatedObjectAnimationComboBox.ItemsSource = selectedEntry.AvailableAnimations;
             AnimatedObjectAnimationComboBox.IsEnabled = selectedEntry.AvailableAnimations.Count > 0;
             AnimatedObjectRunButton.IsEnabled = selectedEntry.AvailableAnimations.Count > 0;
@@ -1462,33 +1491,6 @@ namespace LR1TrackEditor
         }
 
         // ── Helper types ──────────────────────────────────────────────────────────
-        public class RrbEntry
-        {
-            public int Index { get; set; }
-            public string Name { get; set; }
-            public bool Display { get; set; }
-            public Microsoft.Xna.Framework.Color Color { get; set; }
-            public int FirstActiveNodeIndex { get; set; }
-            public int ActivePointCount { get; set; }
-            public int NativeNodeCount { get; set; }
-            public override string ToString() => Name + " - active start " + FirstActiveNodeIndex.ToString(Ci)
-                + ", points " + ActivePointCount.ToString(Ci)
-                + ", native nodes " + NativeNodeCount.ToString(Ci);
-        }
-
-        public class RrbNodeEntry
-        {
-            public int DisplayPointIndex { get; set; }
-            public string NativeNodeIndex { get; set; }
-            public float X { get; set; }
-            public float Y { get; set; }
-            public float Z { get; set; }
-            public override string ToString() => "[" + DisplayPointIndex.ToString(Ci) + "] node " + NativeNodeIndex + " ("
-                + X.ToString("F1", Ci) + ", "
-                + Y.ToString("F1", Ci) + ", "
-                + Z.ToString("F1", Ci) + ")";
-        }
-
         public class DebugPartItem
         {
             public int Index { get; set; }

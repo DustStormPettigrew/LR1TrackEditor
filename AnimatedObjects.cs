@@ -183,6 +183,25 @@ namespace LR1TrackEditor
         }
     }
 
+    public class SceneObjectEntry
+    {
+        public string Id { get; set; } = string.Empty;
+        public string ObjectName { get; set; } = string.Empty;
+        public string SceneName { get; set; } = string.Empty;
+        public string ModelName { get; set; } = string.Empty;
+        public string SourcePath { get; set; } = string.Empty;
+        public WDB Scene { get; set; }
+        public AnimatedObjectType ObjectType { get; set; }
+        public object Model { get; set; }
+
+        public override string ToString()
+        {
+            string scenePart = string.IsNullOrWhiteSpace(this.SceneName) ? "Scene" : this.SceneName;
+            string modelPart = string.IsNullOrWhiteSpace(this.ModelName) ? "No model" : this.ModelName;
+            return scenePart + " :: " + this.ObjectName + " [" + modelPart + "]";
+        }
+    }
+
     public class AnimatedObjectPlayback
     {
         public AnimatedObjectEntry Entry { get; set; }
