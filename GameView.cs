@@ -5,6 +5,7 @@
     using Microsoft.Xna.Framework;
     using Microsoft.Xna.Framework.Graphics;
     using Microsoft.Xna.Framework.Input;
+    using LR1TrackEditor.Scene;
     using System;
     using System.Collections.Generic;
     using System.Globalization;
@@ -60,6 +61,9 @@
         public string currentPWBfile = "";
         public string currentWDBfile = "";
         public string currentRABfile = "";
+        public string currentSKBfile = "";
+        public string currentSPBfile = "";
+        public string currentCPBfile = "";
         public Dictionary<string, Material> materials = new Dictionary<string, Material>();
         public Dictionary<string, LR1TrackEditor.Model> models = new Dictionary<string, LR1TrackEditor.Model>();
         public string currentmatfile = "";
@@ -68,9 +72,11 @@
         public int height = 0;
         public int width = 0;
         public PWB pwb = null;
-        public LR1TrackEditor.SKB skb = null;
+        public SkyboxView skb = null;
         public WDB wdb = null;
         public RAB rab = null;
+        public TrackSceneDocument sceneDocument = null;
+        public TrackRenderData sceneRenderData = null;
         public SPB spb = null;
         public CPB cpb = null;
         public HZB hzb = null;
@@ -633,9 +639,9 @@
 
             Microsoft.Xna.Framework.Color secondaryColor = new Microsoft.Xna.Framework.Color(255, 176, 48);
             float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
-            Vector3 position = rrb.SecondaryPosition;
+            Vector3 position = rrb.LoopPosition;
             DrawPositionMarkers(new List<Vector3> { position }, secondaryColor, selectedPointIndex == RRBFile.SecondaryPosePointIndex ? 12f + pulse * 4f : 6f);
-            DrawQuaternionVector(position, rrb.rrbfile.SecondaryRotation, secondaryColor, 18f);
+            DrawQuaternionVector(position, rrb.rrbfile.LoopRotation, secondaryColor, 18f);
             if (selectedPointIndex == RRBFile.SecondaryPosePointIndex)
             {
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
@@ -697,12 +703,12 @@
         private void DrawTriggers(TRB triggerFile, Microsoft.Xna.Framework.Color color, float markerSize)
         {
             List<Vector3> positions = new List<Vector3>();
-            if (triggerFile?.Unknown27 == null)
+            if (triggerFile?.Triggers == null)
             {
                 return;
             }
 
-            foreach (TRB_Unknown27 entry in triggerFile.Unknown27)
+            foreach (TRB_Unknown27 entry in triggerFile.Triggers)
             {
                 if (entry != null && entry.HasPosition)
                 {
@@ -775,7 +781,7 @@
                 return;
             }
 
-            float size = Math.Max(Math.Max(emitter?.ScaleMin ?? 0f, emitter?.ScaleMax ?? 0f), 1f);
+            float size = Math.Max(Math.Max(emitter?.StartSizeUp ?? 0f, emitter?.StartSizeForward ?? 0f), 1f);
             Vector3 worldUp = new Vector3(0f, 0f, 1f);
             Vector3 toCamera = this.cameraPosition - center;
             if (toCamera.LengthSquared() <= 0.0001f)
@@ -842,16 +848,16 @@
                 return null;
             }
 
-            if (!string.IsNullOrWhiteSpace(emitter?.Texture))
+            if (!string.IsNullOrWhiteSpace(emitter?.MaterialName))
             {
-                if (emitterDefinition.Materials.TryGetValue(emitter.Texture, out Material explicitMaterial))
+                if (emitterDefinition.Materials.TryGetValue(emitter.MaterialName, out Material explicitMaterial))
                 {
                     return explicitMaterial;
                 }
 
                 foreach (Material candidate in emitterDefinition.Materials.Values)
                 {
-                    if (string.Equals(candidate.textureName, emitter.Texture, StringComparison.InvariantCultureIgnoreCase))
+                    if (string.Equals(candidate.textureName, emitter.MaterialName, StringComparison.InvariantCultureIgnoreCase))
                     {
                         return candidate;
                     }
@@ -884,8 +890,8 @@
                             }
                         }
 
-                        if (!string.IsNullOrWhiteSpace(emitter?.Texture) &&
-                            emitterDefinition.Materials.TryGetValue(emitter.Texture, out Material baseAnimatedMaterial))
+                        if (!string.IsNullOrWhiteSpace(emitter?.MaterialName) &&
+                            emitterDefinition.Materials.TryGetValue(emitter.MaterialName, out Material baseAnimatedMaterial))
                         {
                             Material resolvedFrameMaterial = Loader.ResolveAnimatedMaterialFrame(baseAnimatedMaterial, base.GraphicsDevice, frame.FrameIndex);
                             if (resolvedFrameMaterial != null)
@@ -1096,8 +1102,8 @@
             if (File.Exists(Path.Combine(directoryName, "BACKGRND.SKB")))
             {
                 this.skb = Loader.loadSKB(Path.Combine(directoryName, "BACKGRND.SKB"));
-                SKB_Gradient gradient = this.skb.Gradients[this.skb.Default];
-                this.skbmesh = Utils.GenerateSKBMesh(new Microsoft.Xna.Framework.Color(gradient.Color1.R, gradient.Color1.G, gradient.Color1.B), new Microsoft.Xna.Framework.Color(gradient.Color2.R, gradient.Color2.G, gradient.Color2.B), new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B), this.skb.HorizonOffset);
+                SKB_Gradient gradient = this.skb.GetState(this.skb.InitialState);
+                this.skbmesh = Utils.GenerateSKBMesh(new Microsoft.Xna.Framework.Color(gradient.TopColor.R, gradient.TopColor.G, gradient.TopColor.B), new Microsoft.Xna.Framework.Color(gradient.MiddleColor.R, gradient.MiddleColor.G, gradient.MiddleColor.B), new Microsoft.Xna.Framework.Color(gradient.BottomColor.R, gradient.BottomColor.G, gradient.BottomColor.B), this.skb.HeightOffset);
                 this.form.refreshSKB();
             }
             if (!LR1TrackEditor.Settings.Default.AutoloadPowerup)
@@ -1327,6 +1333,7 @@
                 }
 
                 this.rrbs[this.editingRRBindex].MoveEditablePoint(this.selectedRRBPointIndex, move);
+                this.form.MarkEdited("RRB");
                 this.form.RefreshSelectedRrbNode();
             }
             else if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
@@ -1347,6 +1354,7 @@
                     position.Z += delta;
                 }
                 this.spb.StartPositions[this.selectedStartPositionKey].Position = position;
+                this.form.MarkEdited("SPB");
             }
             else if (this.selectedViewerObject == ViewerSelectionType.Checkpoint &&
                      this.cpb?.Checkpoints != null &&
@@ -1367,6 +1375,7 @@
                     position.Z += delta;
                 }
                 this.cpb.Checkpoints[this.selectedCheckpointIndex].Location = position;
+                this.form.MarkEdited("CPB");
             }
             else if (this.selectedViewerObject == ViewerSelectionType.SceneObject)
             {
@@ -1385,6 +1394,7 @@
                 }
 
                 this.MoveSceneObject(this.selectedSceneObjectId, move);
+                this.form.MarkEdited("WDB");
             }
         }
 
@@ -2098,26 +2108,26 @@
         private static bool TrySampleAdbPosition(ADB adb, ADB_Pointer pointer, float frameTime, int logicalFrameCount, bool loop, out Vector3 sampledPosition)
         {
             sampledPosition = Vector3.Zero;
-            if (adb?.Data?.PositionOffsets == null || pointer.PositionLength <= 0)
+            if (adb?.TrackData?.Vertices == null || pointer.PositionKeyCount <= 0)
             {
                 return false;
             }
 
-            if (!TryGetAdbSampleRange(adb.Data.TimeOffsets, pointer.PositionTimeOffset, pointer.PositionLength, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
+            if (!TryGetAdbSampleRange(adb.TrackData.Keys, pointer.PositionKeyIndex, pointer.PositionKeyCount, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
             {
                 return false;
             }
 
-            int lowerDataIndex = pointer.PositionOffset + lowerIndex;
-            int upperDataIndex = pointer.PositionOffset + upperIndex;
-            if (lowerDataIndex < 0 || lowerDataIndex >= adb.Data.PositionOffsets.Length ||
-                upperDataIndex < 0 || upperDataIndex >= adb.Data.PositionOffsets.Length)
+            int lowerDataIndex = pointer.PositionFrameIndex + lowerIndex;
+            int upperDataIndex = pointer.PositionFrameIndex + upperIndex;
+            if (lowerDataIndex < 0 || lowerDataIndex >= adb.TrackData.Vertices.Length ||
+                upperDataIndex < 0 || upperDataIndex >= adb.TrackData.Vertices.Length)
             {
                 return false;
             }
 
-            Vector3 lowerPosition = adb.Data.PositionOffsets[lowerDataIndex].toXNAVector();
-            Vector3 upperPosition = adb.Data.PositionOffsets[upperDataIndex].toXNAVector();
+            Vector3 lowerPosition = adb.TrackData.Vertices[lowerDataIndex].toXNAVector();
+            Vector3 upperPosition = adb.TrackData.Vertices[upperDataIndex].toXNAVector();
             sampledPosition = lowerIndex == upperIndex
                 ? lowerPosition
                 : Vector3.Lerp(lowerPosition, upperPosition, interpolationAmount);
@@ -2127,26 +2137,26 @@
         private static bool TrySampleAdbRotation(ADB adb, ADB_Pointer pointer, float frameTime, int logicalFrameCount, bool loop, out Quaternion sampledRotation)
         {
             sampledRotation = Quaternion.Identity;
-            if (adb?.Data?.Transforms == null || pointer.TransformLength <= 0)
+            if (adb?.TrackData?.Frames == null || pointer.RotationKeyCount <= 0)
             {
                 return false;
             }
 
-            if (!TryGetAdbSampleRange(adb.Data.TimeOffsets, pointer.TransformTimeOffset, pointer.TransformLength, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
+            if (!TryGetAdbSampleRange(adb.TrackData.Keys, pointer.RotationKeyIndex, pointer.RotationKeyCount, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
             {
                 return false;
             }
 
-            int lowerDataIndex = pointer.TransformOffset + lowerIndex;
-            int upperDataIndex = pointer.TransformOffset + upperIndex;
-            if (lowerDataIndex < 0 || lowerDataIndex >= adb.Data.Transforms.Length ||
-                upperDataIndex < 0 || upperDataIndex >= adb.Data.Transforms.Length)
+            int lowerDataIndex = pointer.RotationFrameIndex + lowerIndex;
+            int upperDataIndex = pointer.RotationFrameIndex + upperIndex;
+            if (lowerDataIndex < 0 || lowerDataIndex >= adb.TrackData.Frames.Length ||
+                upperDataIndex < 0 || upperDataIndex >= adb.TrackData.Frames.Length)
             {
                 return false;
             }
 
-            Quaternion lowerRotation = ToXnaAnimationQuaternion(adb.Data.Transforms[lowerDataIndex]);
-            Quaternion upperRotation = ToXnaAnimationQuaternion(adb.Data.Transforms[upperDataIndex]);
+            Quaternion lowerRotation = ToXnaAnimationQuaternion(adb.TrackData.Frames[lowerDataIndex]);
+            Quaternion upperRotation = ToXnaAnimationQuaternion(adb.TrackData.Frames[upperDataIndex]);
             sampledRotation = lowerIndex == upperIndex
                 ? lowerRotation
                 : Quaternion.Normalize(Quaternion.Slerp(lowerRotation, upperRotation, interpolationAmount));
@@ -2170,7 +2180,7 @@
 
             adb = playback.TransformAnimation.SourceDefinition.Source;
             meta = playback.TransformAnimation.Meta;
-            if (adb.Pointers == null || meta.PointerTableOffset < 0 || meta.PointerTableOffset >= adb.Pointers.Length)
+            if (adb.Tracks == null || meta.TrackIndex < 0 || meta.TrackIndex >= adb.Tracks.Length)
             {
                 return false;
             }
@@ -2186,10 +2196,10 @@
                 return entry?.WorldMatrix ?? Matrix.Identity;
             }
 
-            ADB_Pointer rootPointer = adb.Pointers[meta.PointerTableOffset];
-            int logicalFrameCount = Math.Max(meta.Length, 1);
+            ADB_Pointer rootPointer = adb.Tracks[meta.TrackIndex];
+            int logicalFrameCount = Math.Max(meta.FrameCount, 1);
 
-            Vector3 animatedPosition = meta.InitialPosition?.toXNAVector() ?? Vector3.Zero;
+            Vector3 animatedPosition = meta.Velocity?.toXNAVector() ?? Vector3.Zero;
             if (TrySampleAdbPosition(adb, rootPointer, frameTime, logicalFrameCount, playback.Loop, out Vector3 sampledPosition))
             {
                 animatedPosition += sampledPosition;
@@ -2208,13 +2218,13 @@
         private Dictionary<ushort, Matrix> GetAnimatedBoneTransforms(AnimatedObjectEntry entry)
         {
             if (!this.TryGetAnimatedObjectTransform(entry, out AnimatedObjectPlayback playback, out ADB adb, out ADB_Meta meta, out float frameTime) ||
-                entry?.SdbDefinition?.Source?.Bones == null ||
-                entry.SdbDefinition.Source.Bones.Count == 0)
+                entry?.SdbDefinition?.Source?.Nodes == null ||
+                entry.SdbDefinition.Source.Nodes.Count == 0)
             {
                 return null;
             }
 
-            List<KeyValuePair<string, SDB_Bone>> orderedBones = entry.SdbDefinition.Source.Bones.ToList();
+            List<KeyValuePair<string, SDB_Bone>> orderedBones = entry.SdbDefinition.Source.Nodes.ToList();
             Dictionary<string, ushort> boneIndices = new Dictionary<string, ushort>(StringComparer.InvariantCultureIgnoreCase);
             for (ushort boneIndex = 0; boneIndex < orderedBones.Count; boneIndex++)
             {
@@ -2224,20 +2234,20 @@
             Dictionary<ushort, Matrix> bindWorldTransforms = new Dictionary<ushort, Matrix>();
             Dictionary<ushort, Matrix> animatedWorldTransforms = new Dictionary<ushort, Matrix>();
             Dictionary<ushort, Matrix> boneTransforms = new Dictionary<ushort, Matrix>();
-            int logicalFrameCount = Math.Max(meta.Length, 1);
+            int logicalFrameCount = Math.Max(meta.FrameCount, 1);
             for (ushort boneIndex = 0; boneIndex < orderedBones.Count; boneIndex++)
             {
                 KeyValuePair<string, SDB_Bone> boneEntry = orderedBones[boneIndex];
                 SDB_Bone bone = boneEntry.Value;
-                Quaternion bindLocalRotation = ToXnaBindQuaternion(bone?.Transform);
+                Quaternion bindLocalRotation = ToXnaBindQuaternion(bone?.Rotation);
                 Vector3 bindLocalPosition = bone?.Position?.toXNAVector() ?? Vector3.Zero;
                 Quaternion animatedLocalRotation = bindLocalRotation;
                 Vector3 animatedLocalPosition = bindLocalPosition;
 
-                int pointerIndex = meta.PointerTableOffset + boneIndex;
-                if (boneIndex != 0 && pointerIndex >= 0 && pointerIndex < adb.Pointers.Length)
+                int pointerIndex = meta.TrackIndex + boneIndex;
+                if (boneIndex != 0 && pointerIndex >= 0 && pointerIndex < adb.Tracks.Length)
                 {
-                    ADB_Pointer pointer = adb.Pointers[pointerIndex];
+                    ADB_Pointer pointer = adb.Tracks[pointerIndex];
                     if (TrySampleAdbPosition(adb, pointer, frameTime, logicalFrameCount, playback.Loop, out Vector3 sampledPosition))
                     {
                         animatedLocalPosition += sampledPosition;
@@ -2254,9 +2264,9 @@
                 Matrix parentBindTransform = Matrix.Identity;
                 Matrix parentAnimatedTransform = Matrix.Identity;
                 if (bone != null &&
-                    bone.HasParent &&
-                    !string.IsNullOrWhiteSpace(bone.ParentBone) &&
-                    boneIndices.TryGetValue(bone.ParentBone, out ushort parentBoneIndex) &&
+                    bone.HasParentNode &&
+                    !string.IsNullOrWhiteSpace(bone.ParentNodeName) &&
+                    boneIndices.TryGetValue(bone.ParentNodeName, out ushort parentBoneIndex) &&
                     bindWorldTransforms.TryGetValue(parentBoneIndex, out Matrix resolvedParentBindTransform) &&
                     animatedWorldTransforms.TryGetValue(parentBoneIndex, out Matrix resolvedParentAnimatedTransform))
                 {
@@ -2279,7 +2289,7 @@
                     boneIndex,
                     boneEntry.Key,
                     bone,
-                    pointerIndex >= 0 && pointerIndex < adb.Pointers.Length ? adb.Pointers[pointerIndex] : null,
+                    pointerIndex >= 0 && pointerIndex < adb.Tracks.Length ? adb.Tracks[pointerIndex] : null,
                     bindLocalPosition,
                     bindLocalRotation,
                     animatedLocalPosition,
@@ -2346,12 +2356,12 @@
 
             Utils.WriteLine("AA_PLANE prop diagnostics", ConsoleColor.Cyan);
             Utils.WriteLine("  Entry: " + entry.Id + " object=" + entry.ObjectName + " scene=" + entry.SceneName, ConsoleColor.Cyan);
-            Utils.WriteLine("  Bone: index=" + boneIndex.ToString(CultureInfo.InvariantCulture) + " name=" + boneName + " parent=" + (bone?.ParentBone ?? "<none>"), ConsoleColor.Cyan);
+            Utils.WriteLine("  Bone: index=" + boneIndex.ToString(CultureInfo.InvariantCulture) + " name=" + boneName + " parent=" + (bone?.ParentNodeName ?? "<none>"), ConsoleColor.Cyan);
             Utils.WriteLine(
-                "  Pointer: posOffset=" + (pointer?.PositionOffset.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " posLength=" + (pointer?.PositionLength.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " rotOffset=" + (pointer?.TransformOffset.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " rotLength=" + (pointer?.TransformLength.ToString(CultureInfo.InvariantCulture) ?? "<null>"),
+                "  Pointer: posOffset=" + (pointer?.PositionFrameIndex.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
+                " posLength=" + (pointer?.PositionKeyCount.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
+                " rotOffset=" + (pointer?.RotationFrameIndex.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
+                " rotLength=" + (pointer?.RotationKeyCount.ToString(CultureInfo.InvariantCulture) ?? "<null>"),
                 ConsoleColor.Cyan);
             Utils.WriteLine("  Bind local pos=" + FormatVector3(bindLocalPosition) + " rot=" + FormatQuaternion(bindLocalRotation), ConsoleColor.Cyan);
             Utils.WriteLine("  Animated local pos=" + FormatVector3(animatedLocalPosition) + " rot=" + FormatQuaternion(animatedLocalRotation), ConsoleColor.Cyan);
@@ -2502,6 +2512,8 @@
         {
             this.track = false;
             this.rab = null;
+            this.sceneDocument = null;
+            this.sceneRenderData = null;
             this.pwb = null;
             this.wdb = null;
             this.extraWdbScenes.Clear();
@@ -2543,6 +2555,9 @@
             this.currentPWBfile = "";
             this.currentWDBfile = "";
             this.currentRABfile = "";
+            this.currentSKBfile = "";
+            this.currentSPBfile = "";
+            this.currentCPBfile = "";
             this.editingRRBindex = -1;
             this.selectedRRBPointIndex = -1;
             this.ClearViewerSelection();
@@ -2580,7 +2595,7 @@
                         }
                     }
 
-                    Vector3 secondaryPosition = rrb.SecondaryPosition;
+                    Vector3 secondaryPosition = rrb.LoopPosition;
                     BoundingBox secondaryBox = new BoundingBox(secondaryPosition - new Vector3(9f), secondaryPosition + new Vector3(9f));
                     float? secondaryHit = input.Intersects(secondaryBox);
                     if (secondaryHit != null && secondaryHit.Value < maxValue)

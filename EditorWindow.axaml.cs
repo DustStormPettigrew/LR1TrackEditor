@@ -308,8 +308,13 @@ namespace LR1TrackEditor
 
         public void MarkPwbEdited()
         {
-            if (!m_edits.Contains("PWB"))
-                m_edits.Add("PWB");
+            MarkEdited("PWB");
+        }
+
+        public void MarkEdited(string format)
+        {
+            if (!string.IsNullOrWhiteSpace(format) && !m_edits.Contains(format))
+                m_edits.Add(format);
         }
 
         public void ClearEdits(string format = null)
@@ -318,6 +323,20 @@ namespace LR1TrackEditor
                 m_edits.Clear();
             else
                 m_edits.Remove(format);
+        }
+
+        private async Task<bool> TryNativeSaveAsync(Action save)
+        {
+            try
+            {
+                save();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                await ShowMessageAsync("Save failed", ex.Message);
+                return false;
+            }
         }
 
         public void SetTabControlEnabled(bool value)
@@ -389,7 +408,7 @@ namespace LR1TrackEditor
                         Color = rrb.color,
                         FirstActiveNodeIndex = rrb.ActiveNodeStart,
                         ActivePointCount = rrb.points?.Count ?? 0,
-                        NativeNodeCount = rrb.rrbfile?.Nodes?.Length ?? 0
+                        NativeNodeCount = rrb.rrbfile?.PathPoints?.Length ?? 0
                     })
                     .ToList();
                 if (m_game.editingRRBindex >= 0 && m_game.editingRRBindex < RRBListView.ItemCount)
@@ -404,16 +423,16 @@ namespace LR1TrackEditor
                 if (m_game?.skb == null) return;
                 SkyboxSelector.ItemsSource = null;
                 DefaultSkyboxSelector.ItemsSource = null;
-                var keys = m_game.skb.Gradients.Keys.ToList();
+                var keys = m_game.skb.StateNames.ToList();
                 SkyboxSelector.ItemsSource = keys;
                 DefaultSkyboxSelector.ItemsSource = keys;
-                string def = m_game.skb.Default;
+                string def = m_game.skb.InitialState;
                 DefaultSkyboxSelector.SelectedItem = def;
                 SkyboxSelector.SelectedItem = def;
-                LoadGradient(m_game.skb.Gradients[def]);
-                SkyboxFloatCheckbox.IsChecked = m_game.skb.HorizonOffset.HasValue;
-                if (m_game.skb.HorizonOffset.HasValue)
-                    SkyboxFloatBox.Text = m_game.skb.HorizonOffset.Value.ToString(Ci);
+                LoadGradient(m_game.skb.GetState(def));
+                SkyboxFloatCheckbox.IsChecked = m_game.skb.HeightOffset.HasValue;
+                if (m_game.skb.HeightOffset.HasValue)
+                    SkyboxFloatBox.Text = m_game.skb.HeightOffset.Value.ToString(Ci);
                 else
                     SkyboxFloatBox.Text = "";
             });
@@ -675,16 +694,18 @@ namespace LR1TrackEditor
         private async void MenuSaveSkybox_Click(object sender, RoutedEventArgs e)
         {
             if (m_game?.skb == null) { await ShowMessageAsync("Error", "No SKB loaded."); return; }
-            if (!string.IsNullOrWhiteSpace(m_game.currentGDBfile))
+            string path = m_game.currentSKBfile;
+            if (string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(m_game.currentGDBfile))
+                path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(m_game.currentGDBfile), "BACKGRND.SKB");
+            if (string.IsNullOrWhiteSpace(path))
+                path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
+            if (path != null)
             {
-                string skbPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(m_game.currentGDBfile), "BACKGRND.SKB");
-                m_game.skb.Save(skbPath);
-                m_edits.Remove("SKB");
-            }
-            else
-            {
-                string path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
-                if (path != null) { m_game.skb.Save(path); m_edits.Remove("SKB"); }
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.skb, path, (value, output) => value.Save(output), output => new SkyboxView(output))))
+                {
+                    m_game.currentSKBfile = path;
+                    m_edits.Remove("SKB");
+                }
             }
         }
 
@@ -692,7 +713,14 @@ namespace LR1TrackEditor
         {
             if (m_game?.skb == null) return;
             string path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
-            if (path != null) { m_game.skb.Save(path); m_edits.Remove("SKB"); }
+            if (path != null)
+            {
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.skb, path, (value, output) => value.Save(output), output => new SkyboxView(output))))
+                {
+                    m_game.currentSKBfile = path;
+                    m_edits.Remove("SKB");
+                }
+            }
         }
 
         private async void MenuSavePowerups_Click(object sender, RoutedEventArgs e)
@@ -700,17 +728,19 @@ namespace LR1TrackEditor
             if (m_game?.pwb == null) { await ShowMessageAsync("Error", "No PWB loaded."); return; }
             if (!string.IsNullOrWhiteSpace(m_game.currentPWBfile))
             {
-                m_game.pwb.Save(m_game.currentPWBfile);
-                m_edits.Remove("PWB");
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, m_game.currentPWBfile, (value, output) => value.Save(output), output => new PWB(output))))
+                    m_edits.Remove("PWB");
             }
             else
             {
                 string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
                 if (path != null)
                 {
-                    m_game.pwb.Save(path);
-                    m_game.currentPWBfile = path;
-                    m_edits.Remove("PWB");
+                    if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, path, (value, output) => value.Save(output), output => new PWB(output))))
+                    {
+                        m_game.currentPWBfile = path;
+                        m_edits.Remove("PWB");
+                    }
                 }
             }
         }
@@ -721,14 +751,78 @@ namespace LR1TrackEditor
             string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
             if (path != null)
             {
-                m_game.pwb.Save(path);
-                m_game.currentPWBfile = path;
-                m_edits.Remove("PWB");
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, path, (value, output) => value.Save(output), output => new PWB(output))))
+                {
+                    m_game.currentPWBfile = path;
+                    m_edits.Remove("PWB");
+                }
             }
         }
 
-        private void MenuSaveObjects_Click(object sender, RoutedEventArgs e) { }
-        private void MenuSaveObjectsAs_Click(object sender, RoutedEventArgs e) { }
+        private async void MenuSaveObjects_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.scenePaths == null || m_game.scenePaths.Count == 0)
+            {
+                await ShowMessageAsync("Error", "No WDB scene loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() =>
+            {
+                foreach (KeyValuePair<WDB, string> scene in m_game.scenePaths.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
+                    NativeSaveService.SaveAtomic(scene.Key, scene.Value, (value, output) => value.Save(output), output => new WDB(output));
+            })) m_edits.Remove("WDB");
+        }
+
+        private async void MenuSaveObjectsAs_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.wdb == null) return;
+            string path = await RequestSaveFileAsync("World database|*.WDB", Path.GetFileName(m_game.currentWDBfile) ?? "TRACK.WDB");
+            if (path != null)
+            {
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.wdb, path, (value, output) => value.Save(output), output => new WDB(output))))
+                {
+                    m_game.currentWDBfile = path;
+                    m_game.scenePaths[m_game.wdb] = path;
+                    m_edits.Remove("WDB");
+                }
+            }
+        }
+
+        private async void MenuSaveStartPositions_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.spb == null || string.IsNullOrWhiteSpace(m_game.currentSPBfile))
+            {
+                await ShowMessageAsync("Error", "No writable SPB loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.spb, m_game.currentSPBfile, (value, output) => value.Save(output), output => new SPB(output))))
+                m_edits.Remove("SPB");
+        }
+
+        private async void MenuSaveCheckpoints_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.cpb == null || string.IsNullOrWhiteSpace(m_game.currentCPBfile))
+            {
+                await ShowMessageAsync("Error", "No writable CPB loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.cpb, m_game.currentCPBfile, (value, output) => value.Save(output), output => new CPB(output))))
+                m_edits.Remove("CPB");
+        }
+
+        private async void MenuSaveAiPaths_Click(object sender, RoutedEventArgs e)
+        {
+            if (m_game?.rrbs == null || m_game.rrbs.Count == 0)
+            {
+                await ShowMessageAsync("Error", "No writable RRB paths loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() =>
+            {
+                foreach (RRBFile path in m_game.rrbs.Where(item => item?.rrbfile != null && !string.IsNullOrWhiteSpace(item.filepath)))
+                    NativeSaveService.SaveAtomic(path.rrbfile, path.filepath, (value, output) => value.Save(output), output => new RRB(output));
+            })) m_edits.Remove("RRB");
+        }
 
         private void MenuExit_Click(object sender, RoutedEventArgs e)
         {
@@ -780,13 +874,13 @@ namespace LR1TrackEditor
         // ── SKB tab handlers ──────────────────────────────────────────────────────
         private void LoadGradient(SKB_Gradient grad)
         {
-            m_color1 = Avalonia.Media.Color.FromRgb(grad.Color3.R, grad.Color3.G, grad.Color3.B);
-            m_color2 = Avalonia.Media.Color.FromRgb(grad.Color2.R, grad.Color2.G, grad.Color2.B);
-            m_color3 = Avalonia.Media.Color.FromRgb(grad.Color1.R, grad.Color1.G, grad.Color1.B);
+            m_color1 = Avalonia.Media.Color.FromRgb(grad.BottomColor.R, grad.BottomColor.G, grad.BottomColor.B);
+            m_color2 = Avalonia.Media.Color.FromRgb(grad.MiddleColor.R, grad.MiddleColor.G, grad.MiddleColor.B);
+            m_color3 = Avalonia.Media.Color.FromRgb(grad.TopColor.R, grad.TopColor.G, grad.TopColor.B);
             ApplyColorToBox(Color1Box, Color1BoxR, Color1BoxG, Color1BoxB, m_color1);
             ApplyColorToBox(Color2Box, Color2BoxR, Color2BoxG, Color2BoxB, m_color2);
             ApplyColorToBox(Color3Box, Color3BoxR, Color3BoxG, Color3BoxB, m_color3);
-            if (grad.UnknownInt.HasValue) { SkyboxIntCheckbox.IsChecked = true; SkyboxIntBox.Text = grad.UnknownInt.Value.ToString(); }
+            if (grad.DurationMs.HasValue) { SkyboxIntCheckbox.IsChecked = true; SkyboxIntBox.Text = grad.DurationMs.Value.ToString(); }
             else { SkyboxIntCheckbox.IsChecked = false; }
         }
 
@@ -888,37 +982,37 @@ namespace LR1TrackEditor
 
             var grad = new SKB_Gradient
             {
-                Color3 = new LRColor(m_color1.R, m_color1.G, m_color1.B, m_color1.A),
-                Color2 = new LRColor(m_color2.R, m_color2.G, m_color2.B, m_color2.A),
-                Color1 = new LRColor(m_color3.R, m_color3.G, m_color3.B, m_color3.A)
+                BottomColor = new LRColor(m_color1.R, m_color1.G, m_color1.B, m_color1.A),
+                MiddleColor = new LRColor(m_color2.R, m_color2.G, m_color2.B, m_color2.A),
+                TopColor = new LRColor(m_color3.R, m_color3.G, m_color3.B, m_color3.A)
             };
             if (SkyboxIntCheckbox.IsChecked == true)
             {
                 if (int.TryParse(SkyboxIntBox.Text, out int intVal))
-                    grad.UnknownInt = intVal;
+                    grad.DurationMs = intVal;
                 else { await ShowMessageAsync("Error", "Invalid int value."); return; }
             }
 
             string selectedKey = SkyboxSelector.SelectedItem?.ToString();
             if (selectedKey != null)
-                m_game.skb.Gradients[selectedKey] = grad;
-            m_game.skb.Default = DefaultSkyboxSelector.SelectedItem?.ToString() ?? m_game.skb.Default;
+                m_game.skb.SetState(selectedKey, grad);
+            m_game.skb.InitialState = DefaultSkyboxSelector.SelectedItem?.ToString() ?? m_game.skb.InitialState;
             if (SkyboxFloatCheckbox.IsChecked == true)
             {
                 if (float.TryParse(SkyboxFloatBox.Text, NumberStyles.Float, Ci, out float horizonOffset))
-                    m_game.skb.HorizonOffset = horizonOffset;
+                    m_game.skb.HeightOffset = horizonOffset;
                 else { await ShowMessageAsync("Error", "Invalid horizon offset value."); return; }
             }
             else
             {
-                m_game.skb.HorizonOffset = null;
+                m_game.skb.HeightOffset = null;
             }
-            var defGrad = m_game.skb.Gradients[m_game.skb.Default];
+            var defGrad = m_game.skb.GetState(m_game.skb.InitialState);
             m_game.skbmesh = Utils.GenerateSKBMesh(
-                new Microsoft.Xna.Framework.Color(defGrad.Color1.R, defGrad.Color1.G, defGrad.Color1.B),
-                new Microsoft.Xna.Framework.Color(defGrad.Color2.R, defGrad.Color2.G, defGrad.Color2.B),
-                new Microsoft.Xna.Framework.Color(defGrad.Color3.R, defGrad.Color3.G, defGrad.Color3.B),
-                m_game.skb.HorizonOffset);
+                new Microsoft.Xna.Framework.Color(defGrad.TopColor.R, defGrad.TopColor.G, defGrad.TopColor.B),
+                new Microsoft.Xna.Framework.Color(defGrad.MiddleColor.R, defGrad.MiddleColor.G, defGrad.MiddleColor.B),
+                new Microsoft.Xna.Framework.Color(defGrad.BottomColor.R, defGrad.BottomColor.G, defGrad.BottomColor.B),
+                m_game.skb.HeightOffset);
             if (!m_edits.Contains("SKB")) m_edits.Add("SKB");
         }
 
@@ -1083,9 +1177,9 @@ namespace LR1TrackEditor
                 DisplayPointIndex = RRBFile.SecondaryPosePointIndex,
                 Kind = "0x2A",
                 NativeNodeIndex = "secondary position",
-                X = p_rrb.SecondaryPosition.X,
-                Y = p_rrb.SecondaryPosition.Y,
-                Z = p_rrb.SecondaryPosition.Z
+                X = p_rrb.LoopPosition.X,
+                Y = p_rrb.LoopPosition.Y,
+                Z = p_rrb.LoopPosition.Z
             });
             return entries;
         }
@@ -1128,7 +1222,11 @@ namespace LR1TrackEditor
             if (RRBListView.SelectedItem is not RrbEntry entry) return;
             var rrb = m_game.rrbs[entry.Index];
             string path = await RequestSaveFileAsync("AI Paths|*.RRB", Path.GetFileName(rrb.filepath) ?? "path.RRB");
-            if (path != null) rrb.rrbfile.Save(path);
+            if (path != null)
+            {
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(rrb.rrbfile, path, (value, output) => value.Save(output), output => new RRB(output))))
+                    rrb.filepath = path;
+            }
         }
 
         private void RRBEditMode_Changed()
@@ -1300,14 +1398,14 @@ namespace LR1TrackEditor
 
         private static void AddTriggerEntries(List<TriggerEntry> p_entries, string p_source, TRB p_trb)
         {
-            if (p_trb?.Unknown27 == null)
+            if (p_trb?.Triggers == null)
             {
                 return;
             }
 
-            for (int i = 0; i < p_trb.Unknown27.Length; i++)
+            for (int i = 0; i < p_trb.Triggers.Length; i++)
             {
-                TRB_Unknown27 record = p_trb.Unknown27[i];
+                TRB_Unknown27 record = p_trb.Triggers[i];
                 if (record == null)
                 {
                     continue;
@@ -1324,7 +1422,7 @@ namespace LR1TrackEditor
                     Z = position != null ? position.Z : (float?)null,
                     Radius = record.Radius,
                     Name = string.IsNullOrWhiteSpace(record.Name) ? "" : record.Name,
-                    Int2B = record.Int2B
+                    Int2B = record.EventId
                 });
             }
         }
@@ -1335,7 +1433,7 @@ namespace LR1TrackEditor
             {
                 return "Named";
             }
-            if (p_record.Bool2F)
+            if (p_record.MirrorRegistration)
             {
                 return "Ambient";
             }

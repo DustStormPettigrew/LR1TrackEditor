@@ -39,6 +39,9 @@
           <MenuItem Header="Save S_kybox" Click="MenuSaveSkybox_Click"/>
           <MenuItem Header="Save _Powerups" Click="MenuSavePowerups_Click"/>
           <MenuItem Header="Save _Objects" Click="MenuSaveObjects_Click"/>
+          <MenuItem Header="Save Start _Positions" Click="MenuSaveStartPositions_Click"/>
+          <MenuItem Header="Save _Checkpoints" Click="MenuSaveCheckpoints_Click"/>
+          <MenuItem Header="Save _AI Paths" Click="MenuSaveAiPaths_Click"/>
         </MenuItem>
         <MenuItem Header="Save _As">
           <MenuItem Header="Save Skybox _As..." Click="MenuSaveSkyboxAs_Click"/>

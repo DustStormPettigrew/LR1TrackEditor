@@ -34,6 +34,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LibLR1\LibLR1.csproj" />
+    <ProjectReference Include="..\LR1Tools\LR1Tools.csproj" />
+    <ProjectReference Include="LR1TrackEditor.Scene\LR1TrackEditor.Scene.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="LR1TrackEditor.Scene\**\*.cs" />
+    <Compile Remove="LR1TrackEditor.Scene.Tests\**\*.cs" />
+    <Compile Remove="LR1TrackEditor.Validation\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -126,7 +126,7 @@ namespace LR1TrackEditor
                     return Math.Max(this.MaterialAnimation?.LogicalFrameCount ?? 0, 1);
                 }
 
-                return Math.Max(this.TransformAnimation?.Meta?.Length ?? 0, 1);
+                return Math.Max(this.TransformAnimation?.Meta?.FrameCount ?? 0, 1);
             }
         }
 
@@ -139,7 +139,7 @@ namespace LR1TrackEditor
                     return Math.Max(this.MaterialAnimation?.Speed ?? 0, 1);
                 }
 
-                return Math.Max(this.TransformAnimation?.Meta?.Speed ?? 0, 1);
+                return Math.Max(this.TransformAnimation?.Meta?.FrameDuration ?? 0, 1);
             }
         }
 

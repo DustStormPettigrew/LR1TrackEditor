@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>LR1TrackEditor.Scene</AssemblyName>
+    <RootNamespace>LR1TrackEditor.Scene</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\LibLR1\LibLR1.csproj" />
+    <ProjectReference Include="..\..\LR1Tools\LR1Tools.csproj" />
+  </ItemGroup>
+</Project>

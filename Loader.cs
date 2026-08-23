@@ -2,6 +2,7 @@
 {
     using LibLR1;
     using LibLR1.Utils;
+    using LR1TrackEditor.Scene;
     using Microsoft.Xna.Framework;
     using Microsoft.Xna.Framework.Graphics;
     using System;
@@ -538,10 +539,10 @@
             return file;
         }
 
-        public static LR1TrackEditor.SKB loadSKB(string skbpath)
+        public static SkyboxView loadSKB(string skbpath)
         {
             Utils.WriteLine("Loading SKB: " + skbpath, ConsoleColor.White);
-            return new LR1TrackEditor.SKB(skbpath);
+            return new SkyboxView(skbpath);
         }
 
         public static SPB loadSPB(string spbpath)
@@ -1216,7 +1217,7 @@
                     };
 
                     int animationIndex = 0;
-                    foreach (KeyValuePair<string, ADB_Meta> current in adb.Animations ?? new Dictionary<string, ADB_Meta>())
+                    foreach (KeyValuePair<string, ADB_Meta> current in adb.Parts ?? new Dictionary<string, ADB_Meta>())
                     {
                         loaded.Animations.Add(new AdbAnimationDefinition
                         {
@@ -1354,7 +1355,25 @@
         public static void loadRAB(GameView game, string rabpath)
         {
             Utils.WriteLine("Loading RAB: " + rabpath, ConsoleColor.White);
-            RAB rab = new RAB(rabpath);
+            RAB rab;
+            try
+            {
+                game.sceneDocument = TrackSceneDocument.Open(rabpath);
+                game.sceneRenderData = game.sceneDocument.RenderData;
+                rab = game.sceneDocument.Header;
+                Utils.WriteLine(
+                    "Headless scene: " + game.sceneRenderData.Meshes.Count + " meshes, " +
+                    game.sceneRenderData.Objects.Count + " objects, " +
+                    game.sceneDocument.Assets.Count + " classified assets.",
+                    ConsoleColor.DarkCyan);
+            }
+            catch (Exception ex)
+            {
+                game.sceneDocument = null;
+                game.sceneRenderData = null;
+                Utils.WriteLine("Headless scene assembly failed; native RAB view remains available: " + ex.Message, ConsoleColor.Red);
+                rab = new RAB(rabpath);
+            }
             game.rab = rab;
             game.currentRABfile = rabpath;
 
@@ -1465,12 +1484,13 @@
                     try
                     {
                         game.skb = loadSKB(skbPath);
-                        SKB_Gradient gradient = game.skb.Gradients[game.skb.Default];
+                        game.currentSKBfile = skbPath;
+                        SKB_Gradient gradient = game.skb.GetState(game.skb.InitialState);
                         game.skbmesh = Utils.GenerateSKBMesh(
-                            new Microsoft.Xna.Framework.Color(gradient.Color1.R, gradient.Color1.G, gradient.Color1.B),
-                            new Microsoft.Xna.Framework.Color(gradient.Color2.R, gradient.Color2.G, gradient.Color2.B),
-                            new Microsoft.Xna.Framework.Color(gradient.Color3.R, gradient.Color3.G, gradient.Color3.B),
-                            game.skb.HorizonOffset);
+                            new Microsoft.Xna.Framework.Color(gradient.TopColor.R, gradient.TopColor.G, gradient.TopColor.B),
+                            new Microsoft.Xna.Framework.Color(gradient.MiddleColor.R, gradient.MiddleColor.G, gradient.MiddleColor.B),
+                            new Microsoft.Xna.Framework.Color(gradient.BottomColor.R, gradient.BottomColor.G, gradient.BottomColor.B),
+                            game.skb.HeightOffset);
                         game.form.refreshSKB();
                     }
                     catch (Exception ex)
@@ -1511,6 +1531,7 @@
                     try
                     {
                         game.spb = loadSPB(spbPath);
+                        game.currentSPBfile = spbPath;
                     }
                     catch (Exception ex)
                     {
@@ -1528,6 +1549,7 @@
                     try
                     {
                         game.cpb = loadCPB(cpbPath);
+                        game.currentCPBfile = cpbPath;
                     }
                     catch (Exception ex)
                     {

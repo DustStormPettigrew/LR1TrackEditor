@@ -16,10 +16,10 @@
         public RRB rrbfile;
         public List<VertexPTC> points;
         public Color color;
-        public int ActiveNodeStart => Math.Max(0, Math.Min(this.rrbfile.FirstActiveNodeIndex, this.rrbfile.Nodes.Length));
-        public int DisplayPointCount => this.rrbfile?.Nodes == null ? 0 : this.rrbfile.Nodes.Length - this.ActiveNodeStart + 1;
-        public Vector3 InitialPosition => ToVector3(this.rrbfile.InitialPosition);
-        public Vector3 SecondaryPosition => ToVector3(this.rrbfile.SecondaryPosition);
+        public int ActiveNodeStart => Math.Max(0, Math.Min(this.rrbfile.FirstActiveNodeIndex, this.rrbfile.PathPoints.Length));
+        public int DisplayPointCount => this.rrbfile?.PathPoints == null ? 0 : this.rrbfile.PathPoints.Length - this.ActiveNodeStart + 1;
+        public Vector3 StartPosition => ToVector3(this.rrbfile.StartPosition);
+        public Vector3 LoopPosition => ToVector3(this.rrbfile.LoopPosition);
 
         public RRBFile(RRB rrbfile, string filepath)
         {
@@ -34,12 +34,12 @@
         public unsafe void generatePoints()
         {
             this.points.Clear();
-            Vector3 position = new Vector3(this.rrbfile.InitialPosition.X, this.rrbfile.InitialPosition.Y, this.rrbfile.InitialPosition.Z);
+            Vector3 position = new Vector3(this.rrbfile.StartPosition.X, this.rrbfile.StartPosition.Y, this.rrbfile.StartPosition.Z);
             this.points.Add(new VertexPTC(position, this.color));
             int firstActiveNodeIndex = this.ActiveNodeStart;
-            for (int i = firstActiveNodeIndex; i < this.rrbfile.Nodes.Length; i++)
+            for (int i = firstActiveNodeIndex; i < this.rrbfile.PathPoints.Length; i++)
             {
-                RRB_Node node = this.rrbfile.Nodes[i];
+                RRB_Node node = this.rrbfile.PathPoints[i];
                 Vector3* vectorPtr1 = &position;
                 vectorPtr1->X += node.DeltaX.AsFloat;
                 Vector3* vectorPtr2 = &position;
@@ -64,7 +64,7 @@
         {
             if (pointIndex == SecondaryPosePointIndex)
             {
-                return this.SecondaryPosition;
+                return this.LoopPosition;
             }
 
             return this.GetDisplayPointPosition(pointIndex);
@@ -74,7 +74,7 @@
         {
             if (pointIndex == SecondaryPosePointIndex)
             {
-                this.MoveSecondaryPosition(delta);
+                this.MoveLoopPosition(delta);
                 return;
             }
 
@@ -90,38 +90,38 @@
 
             if (displayPointIndex == 0)
             {
-                this.rrbfile.InitialPosition.X += delta.X;
-                this.rrbfile.InitialPosition.Y += delta.Y;
-                this.rrbfile.InitialPosition.Z += delta.Z;
-                if (this.ActiveNodeStart < this.rrbfile.Nodes.Length)
+                this.rrbfile.StartPosition.X += delta.X;
+                this.rrbfile.StartPosition.Y += delta.Y;
+                this.rrbfile.StartPosition.Z += delta.Z;
+                if (this.ActiveNodeStart < this.rrbfile.PathPoints.Length)
                 {
-                    AddNodeDelta(this.rrbfile.Nodes[this.ActiveNodeStart], -delta);
+                    AddNodeDelta(this.rrbfile.PathPoints[this.ActiveNodeStart], -delta);
                 }
             }
             else
             {
                 int nodeIndex = this.ActiveNodeStart + displayPointIndex - 1;
-                if (nodeIndex < 0 || nodeIndex >= this.rrbfile.Nodes.Length)
+                if (nodeIndex < 0 || nodeIndex >= this.rrbfile.PathPoints.Length)
                 {
                     return;
                 }
 
-                AddNodeDelta(this.rrbfile.Nodes[nodeIndex], delta);
+                AddNodeDelta(this.rrbfile.PathPoints[nodeIndex], delta);
                 int nextNodeIndex = nodeIndex + 1;
-                if (nextNodeIndex < this.rrbfile.Nodes.Length)
+                if (nextNodeIndex < this.rrbfile.PathPoints.Length)
                 {
-                    AddNodeDelta(this.rrbfile.Nodes[nextNodeIndex], -delta);
+                    AddNodeDelta(this.rrbfile.PathPoints[nextNodeIndex], -delta);
                 }
             }
 
             this.generatePoints();
         }
 
-        private void MoveSecondaryPosition(Vector3 delta)
+        private void MoveLoopPosition(Vector3 delta)
         {
-            this.rrbfile.SecondaryPosition.X += delta.X;
-            this.rrbfile.SecondaryPosition.Y += delta.Y;
-            this.rrbfile.SecondaryPosition.Z += delta.Z;
+            this.rrbfile.LoopPosition.X += delta.X;
+            this.rrbfile.LoopPosition.Y += delta.Y;
+            this.rrbfile.LoopPosition.Z += delta.Z;
         }
 
         private static Vector3 ToVector3(LRVector3 value)
