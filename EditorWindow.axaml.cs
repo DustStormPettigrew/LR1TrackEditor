@@ -160,7 +160,11 @@ namespace LR1TrackEditor
             m_gameSurfaceInputActive = true;
             m_tabControlFocused = false;
             GameSurface.Focus();
+            GameSurface.FocusNativeControl();
+            m_game?.FocusSurface();
         }
+
+        public void CaptureGameSurfaceInput() => RunOnUiThread(ActivateGameSurfaceInput);
 
         private void ConfigureGameSurface(bool reset)
         {
@@ -681,9 +685,10 @@ namespace LR1TrackEditor
         }
 
         // ── Menu event handlers ───────────────────────────────────────────────────
-        private async void MenuOpen_Click(object sender, RoutedEventArgs e)
+        private void MenuOpen_Click(object sender, RoutedEventArgs e)
         {
-            await OpenWithWarningAsync(1);
+            // Let the menu popup close before showing the native file picker.
+            Dispatcher.UIThread.Post(async () => await OpenWithWarningAsync(1));
         }
 
         private void MenuReload_Click(object sender, RoutedEventArgs e)
@@ -701,7 +706,7 @@ namespace LR1TrackEditor
                 path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
             if (path != null)
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.skb, path, (value, output) => value.Save(output), output => new SkyboxView(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SKB", m_game.skb.Source, path)))
                 {
                     m_game.currentSKBfile = path;
                     m_edits.Remove("SKB");
@@ -715,7 +720,7 @@ namespace LR1TrackEditor
             string path = await RequestSaveFileAsync("Skybox|*.SKB", "BACKGRND.SKB");
             if (path != null)
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.skb, path, (value, output) => value.Save(output), output => new SkyboxView(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SKB", m_game.skb.Source, path)))
                 {
                     m_game.currentSKBfile = path;
                     m_edits.Remove("SKB");
@@ -728,7 +733,7 @@ namespace LR1TrackEditor
             if (m_game?.pwb == null) { await ShowMessageAsync("Error", "No PWB loaded."); return; }
             if (!string.IsNullOrWhiteSpace(m_game.currentPWBfile))
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, m_game.currentPWBfile, (value, output) => value.Save(output), output => new PWB(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, m_game.currentPWBfile)))
                     m_edits.Remove("PWB");
             }
             else
@@ -736,7 +741,7 @@ namespace LR1TrackEditor
                 string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
                 if (path != null)
                 {
-                    if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, path, (value, output) => value.Save(output), output => new PWB(output))))
+                    if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, path)))
                     {
                         m_game.currentPWBfile = path;
                         m_edits.Remove("PWB");
@@ -751,7 +756,7 @@ namespace LR1TrackEditor
             string path = await RequestSaveFileAsync("Powerups|*.PWB", "POWERUP.PWB");
             if (path != null)
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.pwb, path, (value, output) => value.Save(output), output => new PWB(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, path)))
                 {
                     m_game.currentPWBfile = path;
                     m_edits.Remove("PWB");
@@ -769,7 +774,7 @@ namespace LR1TrackEditor
             if (await TryNativeSaveAsync(() =>
             {
                 foreach (KeyValuePair<WDB, string> scene in m_game.scenePaths.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
-                    NativeSaveService.SaveAtomic(scene.Key, scene.Value, (value, output) => value.Save(output), output => new WDB(output));
+                    NativeSaveService.SaveAtomic("WDB", scene.Key, scene.Value);
             })) m_edits.Remove("WDB");
         }
 
@@ -779,7 +784,7 @@ namespace LR1TrackEditor
             string path = await RequestSaveFileAsync("World database|*.WDB", Path.GetFileName(m_game.currentWDBfile) ?? "TRACK.WDB");
             if (path != null)
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.wdb, path, (value, output) => value.Save(output), output => new WDB(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("WDB", m_game.wdb, path)))
                 {
                     m_game.currentWDBfile = path;
                     m_game.scenePaths[m_game.wdb] = path;
@@ -795,7 +800,7 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable SPB loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.spb, m_game.currentSPBfile, (value, output) => value.Save(output), output => new SPB(output))))
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SPB", m_game.spb, m_game.currentSPBfile)))
                 m_edits.Remove("SPB");
         }
 
@@ -806,7 +811,7 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable CPB loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(m_game.cpb, m_game.currentCPBfile, (value, output) => value.Save(output), output => new CPB(output))))
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("CPB", m_game.cpb, m_game.currentCPBfile)))
                 m_edits.Remove("CPB");
         }
 
@@ -820,7 +825,7 @@ namespace LR1TrackEditor
             if (await TryNativeSaveAsync(() =>
             {
                 foreach (RRBFile path in m_game.rrbs.Where(item => item?.rrbfile != null && !string.IsNullOrWhiteSpace(item.filepath)))
-                    NativeSaveService.SaveAtomic(path.rrbfile, path.filepath, (value, output) => value.Save(output), output => new RRB(output));
+                    NativeSaveService.SaveAtomic("RRB", path.rrbfile, path.filepath);
             })) m_edits.Remove("RRB");
         }
 
@@ -839,7 +844,14 @@ namespace LR1TrackEditor
             else if (mi == MenuTextures) { m_game.doTextures = newValue; IsTexturesChecked = newValue; }
             else if (mi == MenuVertexColors) { m_game.doVertexColors = newValue; IsVertexColorsChecked = newValue; }
             else if (mi == MenuPowerups) { m_game.doDrawPWB = newValue; IsPowerupsChecked = newValue; }
-            else if (mi == MenuAIPaths) { m_game.doDrawRRB = newValue; IsAIPathsChecked = newValue; }
+            else if (mi == MenuAIPaths)
+            {
+                m_game.doDrawRRB = newValue;
+                m_game.doDrawSPB = newValue;
+                IsAIPathsChecked = newValue;
+                IsStartPositionsChecked = newValue;
+                MenuStartPositions.IsChecked = newValue;
+            }
             else if (mi == MenuStaticObjects) { m_game.doDrawStaticObj = newValue; IsStaticObjectsChecked = newValue; }
             else if (mi == MenuAnimatedObjects) { m_game.doDrawAnimObj = newValue; IsAnimatedObjectsChecked = newValue; }
             else if (mi == MenuCollision) { m_game.doDrawCollision = newValue; IsCollisionChecked = newValue; SkyboxCollisionCheckbox.IsChecked = newValue; }
@@ -941,8 +953,11 @@ namespace LR1TrackEditor
             {
                 bool value = GeneralAIPathsCheckBox.IsChecked == true;
                 m_game.doDrawRRB = value;
+                m_game.doDrawSPB = value;
                 IsAIPathsChecked = value;
+                IsStartPositionsChecked = value;
                 MenuAIPaths.IsChecked = value;
+                MenuStartPositions.IsChecked = value;
             }
             else if (sender == GeneralEmittersCheckBox)
             {
@@ -1224,7 +1239,7 @@ namespace LR1TrackEditor
             string path = await RequestSaveFileAsync("AI Paths|*.RRB", Path.GetFileName(rrb.filepath) ?? "path.RRB");
             if (path != null)
             {
-                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic(rrb.rrbfile, path, (value, output) => value.Save(output), output => new RRB(output))))
+                if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("RRB", rrb.rrbfile, path)))
                     rrb.filepath = path;
             }
         }
@@ -1517,8 +1532,14 @@ namespace LR1TrackEditor
         // ── Tab selection → editmode ──────────────────────────────────────────────
         private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!ReferenceEquals(e.Source, MainTabControl)) return;
             if (m_game == null) return;
-            m_game.editmode = MainTabControl.SelectedIndex;
+            m_game.editmode = MainTabControl.SelectedIndex switch
+            {
+                2 => 1, // Powerups
+                3 => 2, // AI Paths
+                _ => 0
+            };
             m_game.placing = false;
             DeselectBricks();
             m_game.ClearViewerSelection();

@@ -11,6 +11,9 @@ namespace LR1TrackEditor
         [STAThread]
         private static void Main(string[] args)
         {
+            if (OperatingSystem.IsLinux())
+                Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "x11");
+
             if (Settings.Default.NeedsUpdate)
             {
                 Settings.Default.Upgrade();
@@ -18,7 +21,7 @@ namespace LR1TrackEditor
                 Settings.Default.Save();
             }
 
-            if (Settings.Default.ShowConsole)
+            if (Settings.Default.ShowConsole && OperatingSystem.IsWindows())
             {
                 AllocConsole();
                 Console.Title = "Console window";
@@ -46,7 +49,8 @@ namespace LR1TrackEditor
             // Wait for EditorWindow to be fully initialized before starting the game.
             EditorWindow window = EditorWindow.WaitForInstance();
             window.WaitUntilReady();
-            window.WaitUntilGameSurfaceReady();
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+                window.WaitUntilGameSurfaceReady();
 
             bool fullscreen = args.Length > 0 && args[0] == "-fullscreen";
 

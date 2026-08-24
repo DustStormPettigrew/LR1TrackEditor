@@ -448,28 +448,33 @@
                 scale = 1f
             };
 
-            Microsoft.Xna.Framework.Color color = new Microsoft.Xna.Framework.Color(255, 160, 64);
-            model.verticesC = bvb.Vertices.Select(vertex => new VertexPTC(vertex.toXNAVector(), color)).ToArray();
+            model.verticesC = bvb.Vertices.Select(vertex => new VertexPTC(vertex.toXNAVector(), Microsoft.Xna.Framework.Color.White)).ToArray();
             model.numvertices = model.verticesC.Length;
-            model.indices = new ushort[bvb.Polygons.Length * 3];
-
-            for (int i = 0; i < bvb.Polygons.Length; i++)
+            List<ushort> indices = new List<ushort>(bvb.Polygons.Length * 3);
+            foreach (IGrouping<int, BVB_Polygon> polygonsByMaterial in bvb.Polygons.GroupBy(polygon => polygon.Material))
             {
-                BVB_Polygon polygon = bvb.Polygons[i];
-                model.indices[(i * 3)] = (ushort)polygon.V0;
-                model.indices[(i * 3) + 1] = (ushort)polygon.V1;
-                model.indices[(i * 3) + 2] = (ushort)polygon.V2;
+                int firstPolygonIndex = indices.Count / 3;
+                foreach (BVB_Polygon polygon in polygonsByMaterial)
+                {
+                    indices.Add((ushort)polygon.V0);
+                    indices.Add((ushort)polygon.V1);
+                    indices.Add((ushort)polygon.V2);
+                }
+
+                string materialName = polygonsByMaterial.Key >= 0 && polygonsByMaterial.Key < bvb.Materials.Length
+                    ? bvb.Materials[polygonsByMaterial.Key]
+                    : null;
+                model.parts.Add(new ModelPart
+                {
+                    material = materialName,
+                    boneid = ushort.MaxValue,
+                    indexstart = firstPolygonIndex,
+                    vertexstart = 0,
+                    numvertices = model.numvertices,
+                    numindices = polygonsByMaterial.Count()
+                });
             }
-
-            model.parts.Add(new ModelPart
-            {
-                material = null,
-                boneid = ushort.MaxValue,
-                indexstart = 0,
-                vertexstart = 0,
-                numvertices = model.numvertices,
-                numindices = bvb.Polygons.Length
-            });
+            model.indices = indices.ToArray();
             model.CreateBuffers(game.GraphicsDevice);
             model.generateBoundingBox(false);
             return model;

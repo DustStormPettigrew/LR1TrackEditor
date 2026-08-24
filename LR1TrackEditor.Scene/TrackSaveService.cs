@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using LibLR1;
+using LibLR1.Inspection;
 
 namespace LR1TrackEditor.Scene
 {
@@ -29,10 +29,14 @@ namespace LR1TrackEditor.Scene
             if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
                 throw new DirectoryNotFoundException("Candidate output directory does not exist: " + parent);
 
-            object asset = document.GetNativeAsset(source);
+            TrackNativeAsset asset = document.GetNativeAsset(source);
             string before = TrackSceneDocument.HashFile(source);
-            SaveTyped(asset, candidate);
-            ReloadTyped(asset, candidate);
+            FormatInspection.WriteRegistered(asset.Inspection, candidate);
+            FormatInspectionResult<object> validation = FormatInspection.ReadRegistered(asset.Format, candidate);
+            if (!validation.ParseSucceeded)
+                throw new InvalidDataException("The LibLR1 candidate failed registered reload validation: " + candidate, validation.ParseException);
+            if (!validation.CanWrite)
+                throw new InvalidDataException("The LibLR1 candidate reloaded with a write-safety issue: " + (validation.Issue?.Message ?? candidate));
             string after = TrackSceneDocument.HashFile(source);
             if (!string.Equals(before, after, StringComparison.Ordinal))
                 throw new IOException("The source file changed during candidate validation: " + source);
@@ -81,48 +85,5 @@ namespace LR1TrackEditor.Scene
             };
         }
 
-        private static void SaveTyped(object asset, string path)
-        {
-            switch (asset)
-            {
-                case RAB value: value.Save(path); break;
-                case SKB value: value.Save(path); break;
-                case PWB value: value.Save(path); break;
-                case SPB value: value.Save(path); break;
-                case CPB value: value.Save(path); break;
-                case RRB value: value.Save(path); break;
-                case WDB value: value.Save(path); break;
-                case GDB value: value.Save(path); break;
-                case BVB value: value.Save(path); break;
-                case HZB value: value.Save(path); break;
-                case EMB value: value.Save(path); break;
-                case MDB value: value.Save(path); break;
-                case MAB value: value.Save(path); break;
-                case ADB value: value.Save(path); break;
-                default: throw new NotSupportedException("No typed LibLR1 save path is registered for " + asset.GetType().FullName + ".");
-            }
-        }
-
-        private static void ReloadTyped(object asset, string path)
-        {
-            switch (asset)
-            {
-                case RAB _: _ = new RAB(path); break;
-                case SKB _: _ = new SKB(path); break;
-                case PWB _: _ = new PWB(path); break;
-                case SPB _: _ = new SPB(path); break;
-                case CPB _: _ = new CPB(path); break;
-                case RRB _: _ = new RRB(path); break;
-                case WDB _: _ = new WDB(path); break;
-                case GDB _: _ = new GDB(path); break;
-                case BVB _: _ = new BVB(path); break;
-                case HZB _: _ = new HZB(path); break;
-                case EMB _: _ = new EMB(path); break;
-                case MDB _: _ = new MDB(path); break;
-                case MAB _: _ = new MAB(path); break;
-                case ADB _: _ = new ADB(path); break;
-                default: throw new NotSupportedException("No typed LibLR1 reload path is registered for " + asset.GetType().FullName + ".");
-            }
-        }
     }
 }

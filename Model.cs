@@ -44,7 +44,7 @@
             this.Draw(game, basicEffect, transform, mat, null);
         }
 
-        public void Draw(GameView game, BasicEffect basicEffect, Matrix transform, Material mat, Dictionary<string, Material> materialOverrides, Dictionary<ushort, Matrix> boneTransforms = null)
+        public void Draw(GameView game, BasicEffect basicEffect, Matrix transform, Material mat, Dictionary<string, Material> materialOverrides, Dictionary<ushort, Matrix> boneTransforms = null, bool useMaterialDiffuseColor = false)
         {
             if (this.vertexbuffer == null || this.indexbuffer == null || this.parts.Count == 0)
             {
@@ -88,6 +88,29 @@
                             }
                             basicEffect.Alpha = ((float)mat.alpha) / 255f;
                             basicEffect.AmbientLightColor = Utils.vectorfromcolor(mat.ambientcolor);
+                            basicEffect.DiffuseColor = useMaterialDiffuseColor
+                                ? Utils.vectorfromcolor(mat.diffusecolor)
+                                : Vector3.One;
+                        }
+                        else if (materialOverrides != null &&
+                                 current.material != null &&
+                                 materialOverrides.TryGetValue(current.material, out Material overriddenMaterial) &&
+                                 overriddenMaterial != null)
+                        {
+                            if ((overriddenMaterial.texture == null) || !game.doTextures)
+                            {
+                                basicEffect.TextureEnabled = false;
+                            }
+                            else
+                            {
+                                basicEffect.TextureEnabled = true;
+                                basicEffect.Texture = overriddenMaterial.texture;
+                            }
+                            basicEffect.Alpha = ((float)overriddenMaterial.alpha) / 255f;
+                            basicEffect.AmbientLightColor = Utils.vectorfromcolor(overriddenMaterial.ambientcolor);
+                            basicEffect.DiffuseColor = useMaterialDiffuseColor
+                                ? Utils.vectorfromcolor(overriddenMaterial.diffusecolor)
+                                : Vector3.One;
                         }
                         else if ((current.material == null) || !game.materials.ContainsKey(current.material))
                         {
@@ -99,10 +122,6 @@
                         else
                         {
                             Material resolvedMaterial = game.materials[current.material];
-                            if (materialOverrides != null && materialOverrides.ContainsKey(current.material) && materialOverrides[current.material] != null)
-                            {
-                                resolvedMaterial = materialOverrides[current.material];
-                            }
                             if ((resolvedMaterial.texture == null) || !game.doTextures)
                             {
                                 basicEffect.TextureEnabled = false;
@@ -114,6 +133,7 @@
                             }
                             basicEffect.Alpha = ((float)resolvedMaterial.alpha) / 255f;
                             basicEffect.AmbientLightColor = Utils.vectorfromcolor(resolvedMaterial.ambientcolor);
+                            basicEffect.DiffuseColor = Vector3.One;
                         }
                         foreach (EffectPass pass in basicEffect.CurrentTechnique.Passes)
                         {

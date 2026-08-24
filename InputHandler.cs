@@ -101,7 +101,7 @@
             }
             Vector3 vector6;
             LRVector3 input = new LRVector3();
-            if ((game.editmode == 1) && (num >= 0))
+            if (num >= 0)
             {
                 input = !game.SelectedBricksColored[num] ? game.pwb.WhiteBricks[game.SelectedBrickIndices[num]].Position : game.pwb.ColorBricks[game.SelectedBrickIndices[num]].Position;
                 vector6 = input.toXNAVector();
@@ -140,7 +140,7 @@
             }
             if (!flag1)
             {
-                if ((game.editmode == 1) && (game.SelectedBrickIndices.Count > 0))
+                if (game.SelectedBrickIndices.Count > 0)
                 {
                     int num3 = 0;
                     while (true)
@@ -186,7 +186,15 @@
         {
             MouseState state2 = MouseHelper.GetState(game.drawsurface);
             bool mouseInViewer = game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y);
-            bool viewerInputActive = form.GameSurfaceInputActive || game.mouselock || (mouseInViewer && state2.RightButton == ButtonState.Pressed);
+            bool viewerMousePressed = mouseInViewer &&
+                (state2.LeftButton == ButtonState.Pressed || state2.RightButton == ButtonState.Pressed);
+            if (viewerMousePressed &&
+                ((!holdingright && state2.RightButton == ButtonState.Pressed) ||
+                 (!clicked && state2.LeftButton == ButtonState.Pressed)))
+            {
+                form.CaptureGameSurfaceInput();
+            }
+            bool viewerInputActive = form.GameSurfaceInputActive || game.mouselock || viewerMousePressed;
             if (!viewerInputActive)
             {
                 if (game.mouselock)
@@ -308,11 +316,11 @@
                                 }
                                 else
                                 {
-                                    if (game.editmode == 1)
+                                    if (game.SelectedBrickIndices.Count > 0)
                                     {
                                         form.refreshPWB(true);
                                     }
-                                    else if (game.editmode == 2)
+                                    else if (game.editingRRBindex >= 0 && game.selectedRRBPointIndex != -1)
                                     {
                                         form.RefreshSelectedRrbNode();
                                     }

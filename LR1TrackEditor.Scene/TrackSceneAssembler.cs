@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using LibLR1;
+using LibLR1.Inspection;
 using LR1Tools.Adapters;
 using LR1Tools.Contracts;
 
@@ -14,7 +15,7 @@ namespace LR1TrackEditor.Scene
         private readonly TrackDocumentOptions m_options;
         private readonly List<TrackAssetRecord> m_assets = new List<TrackAssetRecord>();
         private readonly List<TrackAnimationPackage> m_animations = new List<TrackAnimationPackage>();
-        private readonly Dictionary<string, object> m_nativeAssets = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, TrackNativeAsset> m_nativeAssets = new Dictionary<string, TrackNativeAsset>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> m_projectedAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly TrackScene m_scene = new TrackScene();
         private string m_rabDirectory;
@@ -33,8 +34,9 @@ namespace LR1TrackEditor.Scene
 
             m_rabDirectory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
             m_commonDirectory = FindCommonDirectory(m_rabDirectory);
-            RAB rab = new RAB(sourcePath);
-            m_nativeAssets[sourcePath] = rab;
+            FormatInspectionResult<object> rabInspection = ReadRegistered("RAB", sourcePath);
+            RAB rab = (RAB)rabInspection.Document;
+            m_nativeAssets[sourcePath] = new TrackNativeAsset("RAB", rabInspection);
             Observe(new TrackAssetRecord
             {
                 Role = "RAB",
@@ -437,11 +439,12 @@ namespace LR1TrackEditor.Scene
             string fullPath = Path.GetFullPath(path);
             try
             {
-                if (!m_nativeAssets.TryGetValue(fullPath, out object value))
+                if (!m_nativeAssets.TryGetValue(fullPath, out TrackNativeAsset nativeAsset))
                 {
-                    value = ParseTyped(format, fullPath);
-                    m_nativeAssets[fullPath] = value;
+                    nativeAsset = new TrackNativeAsset(format, ReadRegistered(format, fullPath));
+                    m_nativeAssets[fullPath] = nativeAsset;
                 }
+                object value = nativeAsset.Inspection.Document;
                 Observe(new TrackAssetRecord
                 {
                     Role = role,
@@ -476,28 +479,13 @@ namespace LR1TrackEditor.Scene
             }
         }
 
-        private static object ParseTyped(string format, string path)
+        private static FormatInspectionResult<object> ReadRegistered(string format, string path)
         {
-            switch (format)
-            {
-                case "WDB": return new WDB(path);
-                case "GDB": return new GDB(path);
-                case "BVB": return new BVB(path);
-                case "MDB": return new MDB(path);
-                case "MAB": return new MAB(path);
-                case "ADB": return new ADB(path);
-                case "TDB": return new TDB(path);
-                case "SDB": return new SDB(path);
-                case "BDB": return new BDB(path);
-                case "SKB": return new SKB(path);
-                case "PWB": return new PWB(path);
-                case "SPB": return new SPB(path);
-                case "CPB": return new CPB(path);
-                case "HZB": return new HZB(path);
-                case "EMB": return new EMB(path);
-                case "RRB": return new RRB(path);
-                default: throw new NotSupportedException("No typed LibLR1 parser is registered for " + format + ".");
-            }
+            FormatInspectionResult<object> inspection = FormatInspection.ReadRegistered(format, path);
+            if (inspection.ParseSucceeded) return inspection;
+            throw new InvalidDataException(
+                "LibLR1 registered inspection could not parse " + format + ": " + path,
+                inspection.ParseException);
         }
 
         private (string Path, string Format) ResolvePath(string reference, IReadOnlyList<string> directories, string[] formats)

@@ -45,7 +45,7 @@ The desktop `Loader` is the application composition boundary. It opens the headl
 | TRB, EVB | Desktop diagnostic views | Read-only |
 | Unimplemented RAB references | Recorded with an explicit skipped reason | Read-only |
 
-All desktop saves write and reload a same-directory candidate first, then replace the destination. Existing destinations receive a one-time `.bak`. A failed candidate write or reload cannot replace the source.
+Headless and desktop saves route serialization and candidate reload through LibLR1's registered `FormatInspection` API. Both write and reload a same-directory candidate before replacing the destination. Existing destinations receive a one-time `.bak`. A failed candidate write or reload cannot replace the source.
 
 ## Verification
 

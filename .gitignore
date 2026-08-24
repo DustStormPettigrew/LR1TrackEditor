@@ -464,6 +464,7 @@ $RECYCLE.BIN/
 # AI Agents
 AGENTS.md
 CLAUDE.md
+!/AGENTS.md
 
 # Local machine info
 locals.json

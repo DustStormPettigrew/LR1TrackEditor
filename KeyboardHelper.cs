@@ -1,5 +1,6 @@
 namespace LR1TrackEditor
 {
+    using System;
     using Microsoft.Xna.Framework.Input;
     using System.Runtime.InteropServices;
 
@@ -16,6 +17,9 @@ namespace LR1TrackEditor
 
         public static KeyboardState GetState()
         {
+            if (!OperatingSystem.IsWindows())
+                return Keyboard.GetState();
+
             var keys = new System.Collections.Generic.List<Keys>();
 
             if (IsDown(0x57)) keys.Add(Keys.W);

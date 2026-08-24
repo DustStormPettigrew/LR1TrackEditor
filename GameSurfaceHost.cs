@@ -16,10 +16,26 @@ namespace LR1TrackEditor
 
         public IntPtr NativeHandle { get; private set; }
 
+        public void FocusNativeControl()
+        {
+            if (OperatingSystem.IsWindows() && NativeHandle != IntPtr.Zero)
+                SetFocus(NativeHandle);
+        }
+
         protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
         {
             if (!OperatingSystem.IsWindows())
-                return base.CreateNativeControlCore(parent);
+            {
+                IPlatformHandle control = base.CreateNativeControlCore(parent);
+                if (OperatingSystem.IsLinux())
+                {
+                    if (control.Handle == IntPtr.Zero)
+                        throw new InvalidOperationException("Avalonia returned an empty X11 game viewer host window.");
+                    NativeHandle = control.Handle;
+                    NativeHandleCreated?.Invoke(this, EventArgs.Empty);
+                }
+                return control;
+            }
 
             NativeHandle = CreateWindowEx(
                 0,
@@ -53,6 +69,8 @@ namespace LR1TrackEditor
             }
 
             base.DestroyNativeControlCore(control);
+            if (control != null && NativeHandle == control.Handle)
+                NativeHandle = IntPtr.Zero;
         }
 
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -72,5 +90,8 @@ namespace LR1TrackEditor
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetFocus(IntPtr hWnd);
     }
 }

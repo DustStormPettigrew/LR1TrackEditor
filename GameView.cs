@@ -241,7 +241,7 @@
                             if (!flag)
                             {
                                 this.enhabrick.DrawMultiple(this, this.basicEffect, transforms, mats);
-                                if (this.editmode == 1)
+                                if (this.placing || this.SelectedBrickIndices.Count > 0)
                                 {
                                     if ((this.placing && LR1TrackEditor.Settings.Default.GhostPlacing) && (this.placingposition != null))
                                     {
@@ -301,8 +301,7 @@
             flag = (rrbSnapshot.Length <= 0) || !this.doDrawRRB;
             if (!flag)
             {
-                this.basicEffect.TextureEnabled = false;
-                this.basicEffect.VertexColorEnabled = true;
+                this.PrepareVertexColorEffect();
                 for (int rrbIndex = 0; rrbIndex < rrbSnapshot.Length; rrbIndex++)
                 {
                     RRBFile current = rrbSnapshot[rrbIndex];
@@ -324,7 +323,7 @@
                             }
                         }
 
-                        if (selectedPath && this.editmode == 2 && this.rrbEditMode)
+                        if (selectedPath && (this.rrbEditMode || this.selectedRRBPointIndex >= 0))
                         {
                             DrawRrbNodeMarkers(current, this.selectedRRBPointIndex, this.totalElapsedSeconds);
                         }
@@ -356,10 +355,23 @@
                 };
                 Material checkpointCollisionMaterial = new Material
                 {
-                    ambientcolor = new Microsoft.Xna.Framework.Color(64, 224, 255),
-                    diffusecolor = new Microsoft.Xna.Framework.Color(64, 224, 255),
+                    ambientcolor = Microsoft.Xna.Framework.Color.Magenta,
+                    diffusecolor = Microsoft.Xna.Framework.Color.Magenta,
                     alpha = 255
                 };
+                Material selectedCheckpointCollisionMaterial = new Material
+                {
+                    ambientcolor = Microsoft.Xna.Framework.Color.Lime,
+                    diffusecolor = Microsoft.Xna.Framework.Color.Lime,
+                    alpha = 255
+                };
+                Material linkedCheckpointCollisionMaterial = new Material
+                {
+                    ambientcolor = Microsoft.Xna.Framework.Color.White,
+                    diffusecolor = Microsoft.Xna.Framework.Color.White,
+                    alpha = 255
+                };
+                HashSet<int> linkedCheckpointIndices = this.GetSelectedCheckpointLinks();
                 RasterizerState collisionRasterizerState = new RasterizerState
                 {
                     CullMode = CullMode.None,
@@ -376,14 +388,40 @@
                         continue;
                     }
 
-                    Material resolvedCollisionMaterial = collisionModel?.IsCheckpointTrigger == true
-                        ? checkpointCollisionMaterial
-                        : collisionMaterial;
-                    collisionModel.Model?.Draw(this, this.basicEffect, collisionModel.Transform, resolvedCollisionMaterial);
+                    if (isCheckpointTrigger)
+                    {
+                        Dictionary<string, Material> checkpointMaterialOverrides = new Dictionary<string, Material>(StringComparer.InvariantCultureIgnoreCase);
+                        foreach (ModelPart part in collisionModel.Model?.parts ?? Enumerable.Empty<ModelPart>())
+                        {
+                            Material partMaterial = checkpointCollisionMaterial;
+                            if (int.TryParse(part.material, NumberStyles.Integer, CultureInfo.InvariantCulture, out int checkpointIndex))
+                            {
+                                if (this.selectedViewerObject == ViewerSelectionType.Checkpoint && checkpointIndex == this.selectedCheckpointIndex)
+                                {
+                                    partMaterial = selectedCheckpointCollisionMaterial;
+                                }
+                                else if (linkedCheckpointIndices.Contains(checkpointIndex))
+                                {
+                                    partMaterial = linkedCheckpointCollisionMaterial;
+                                }
+                            }
+
+                            if (part.material != null)
+                            {
+                                checkpointMaterialOverrides[part.material] = partMaterial;
+                            }
+                        }
+                        collisionModel.Model?.Draw(this, this.basicEffect, collisionModel.Transform, null, checkpointMaterialOverrides, null, true);
+                    }
+                    else
+                    {
+                        collisionModel.Model?.Draw(this, this.basicEffect, collisionModel.Transform, collisionMaterial, null, null, true);
+                    }
                 }
                 base.GraphicsDevice.DepthStencilState = previousDepthStencilState;
                 base.GraphicsDevice.RasterizerState = previousRasterizerState;
             }
+
             // Draw SPB start positions
             if (this.spb != null && this.doDrawSPB && this.spb.StartPositions != null)
             {
@@ -498,12 +536,19 @@
                     foreach (var kvp in emitterDefinition.Source.Emitters)
                     {
                         EMB_Emitter em = kvp.Value;
-                        Vector3 anchorPosition = this.GetEmitterAnchorPosition(kvp.Key);
-                        if (em?.Positions != null)
+                        List<Vector3> anchorPositions = this.GetEmitterAnchorPositions(kvp.Key);
+                        // EMB positions are local spawn offsets. Unanchored entries, including
+                        // the COMMON emitter bank, are runtime templates rather than map placements.
+                        if (anchorPositions.Count == 0 || em?.Points == null)
                         {
-                            foreach (LRVector3 pos2 in em.Positions)
+                            continue;
+                        }
+
+                        foreach (Vector3 anchorPosition in anchorPositions)
+                        {
+                            foreach (LRVector3 localPosition in em.Points)
                             {
-                                Vector3 worldPosition = anchorPosition + new Vector3(pos2.X, pos2.Y, pos2.Z);
+                                Vector3 worldPosition = anchorPosition + new Vector3(localPosition.X, localPosition.Y, localPosition.Z);
                                 positions.Add(worldPosition);
                                 this.DrawEmitterBillboard(worldPosition, em, emitterDefinition);
                             }
@@ -528,11 +573,53 @@
             base.Draw(gameTime);
         }
 
+        private HashSet<int> GetSelectedCheckpointLinks()
+        {
+            HashSet<int> links = new HashSet<int>();
+            if (this.selectedViewerObject != ViewerSelectionType.Checkpoint ||
+                this.cpb?.Checkpoints == null ||
+                this.selectedCheckpointIndex < 0 ||
+                this.selectedCheckpointIndex >= this.cpb.Checkpoints.Length)
+            {
+                return links;
+            }
+
+            CPB_Checkpoint_NextLinks nextLinks = this.cpb.Checkpoints[this.selectedCheckpointIndex].NextLinks;
+            if (nextLinks == null)
+            {
+                return links;
+            }
+
+            AddValidCheckpointLink(links, nextLinks.NextPrimary, this.cpb.Checkpoints.Length);
+            AddValidCheckpointLink(links, nextLinks.NextAlternate1, this.cpb.Checkpoints.Length);
+            AddValidCheckpointLink(links, nextLinks.NextAlternate2, this.cpb.Checkpoints.Length);
+            return links;
+        }
+
+        private static void AddValidCheckpointLink(HashSet<int> links, int checkpointIndex, int checkpointCount)
+        {
+            if (checkpointIndex >= 0 && checkpointIndex < checkpointCount)
+            {
+                links.Add(checkpointIndex);
+            }
+        }
+
+        private void PrepareVertexColorEffect()
+        {
+            this.basicEffect.World = Matrix.Identity;
+            this.basicEffect.TextureEnabled = false;
+            this.basicEffect.Texture = null;
+            this.basicEffect.VertexColorEnabled = true;
+            this.basicEffect.Alpha = 1f;
+            this.basicEffect.AmbientLightColor = Vector3.One;
+            this.basicEffect.DiffuseColor = Vector3.One;
+            this.basicEffect.EmissiveColor = Vector3.Zero;
+        }
+
         private void DrawPositionMarkers(List<Vector3> positions, Microsoft.Xna.Framework.Color color, float size)
         {
             if (positions.Count == 0) return;
-            this.basicEffect.TextureEnabled = false;
-            this.basicEffect.VertexColorEnabled = true;
+            this.PrepareVertexColorEffect();
             List<VertexPTC> lines = new List<VertexPTC>();
             foreach (Vector3 pos in positions)
             {
@@ -570,15 +657,7 @@
             }
 
             Microsoft.Xna.Framework.Color pulseColor = PulseColor(rrb.color, seconds);
-            float pulse = (float)((Math.Sin(seconds * 4.0) + 1.0) * 0.5);
-            float thickness = 1.75f + pulse * 5.25f;
-            float stretch = 1f + pulse * 0.035f;
-            Vector3 center = Vector3.Zero;
-            for (int i = 0; i < rrb.points.Count; i++)
-            {
-                center += rrb.points[i].Position;
-            }
-            center /= rrb.points.Count;
+            const float thickness = 3.5f;
 
             Vector3[] offsets = new[]
             {
@@ -598,8 +677,7 @@
                 VertexPTC[] path = new VertexPTC[rrb.points.Count];
                 for (int i = 0; i < rrb.points.Count; i++)
                 {
-                    Vector3 stretchedPosition = center + ((rrb.points[i].Position - center) * stretch);
-                    path[i] = new VertexPTC(stretchedPosition + offset, pulseColor);
+                    path[i] = new VertexPTC(rrb.points[i].Position + offset, pulseColor);
                 }
 
                 foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
@@ -621,6 +699,7 @@
             DrawPositionMarkers(rrb.points.Select(p => p.Position).ToList(), rrb.color, 5f + pulse * 2f);
             if (selectedPointIndex >= 0 && selectedPointIndex < rrb.points.Count)
             {
+                DrawSelectionOrb(rrb.points[selectedPointIndex].Position, rrb.color, 8f);
                 DrawPositionMarkers(new List<Vector3> { rrb.points[selectedPointIndex].Position }, PulseColor(rrb.color, seconds), 11f + pulse * 5f);
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
                 this.DrawMoveArrows(rrb.points[selectedPointIndex].Position);
@@ -628,6 +707,69 @@
             }
 
             DrawRrbSecondaryPoseMarker(rrb, selectedPointIndex, seconds);
+        }
+
+        private void DrawSelectionOrb(Vector3 center, Microsoft.Xna.Framework.Color color, float radius)
+        {
+            const int latitudeSegments = 8;
+            const int longitudeSegments = 16;
+            Microsoft.Xna.Framework.Color transparentColor = new Microsoft.Xna.Framework.Color(color.R, color.G, color.B, (byte)96);
+            List<VertexPTC> vertices = new List<VertexPTC>(latitudeSegments * longitudeSegments * 6);
+
+            Vector3 SpherePoint(float latitude, float longitude)
+            {
+                float latitudeCos = (float)Math.Cos(latitude);
+                return center + (new Vector3(
+                    latitudeCos * (float)Math.Cos(longitude),
+                    latitudeCos * (float)Math.Sin(longitude),
+                    (float)Math.Sin(latitude)) * radius);
+            }
+
+            for (int latitudeIndex = 0; latitudeIndex < latitudeSegments; latitudeIndex++)
+            {
+                float latitudeA = -MathHelper.PiOver2 + (MathHelper.Pi * latitudeIndex / latitudeSegments);
+                float latitudeB = -MathHelper.PiOver2 + (MathHelper.Pi * (latitudeIndex + 1) / latitudeSegments);
+                for (int longitudeIndex = 0; longitudeIndex < longitudeSegments; longitudeIndex++)
+                {
+                    float longitudeA = MathHelper.TwoPi * longitudeIndex / longitudeSegments;
+                    float longitudeB = MathHelper.TwoPi * (longitudeIndex + 1) / longitudeSegments;
+                    Vector3 bottomLeft = SpherePoint(latitudeA, longitudeA);
+                    Vector3 bottomRight = SpherePoint(latitudeA, longitudeB);
+                    Vector3 topLeft = SpherePoint(latitudeB, longitudeA);
+                    Vector3 topRight = SpherePoint(latitudeB, longitudeB);
+
+                    vertices.Add(new VertexPTC(bottomLeft, transparentColor));
+                    vertices.Add(new VertexPTC(topLeft, transparentColor));
+                    vertices.Add(new VertexPTC(topRight, transparentColor));
+                    vertices.Add(new VertexPTC(bottomLeft, transparentColor));
+                    vertices.Add(new VertexPTC(topRight, transparentColor));
+                    vertices.Add(new VertexPTC(bottomRight, transparentColor));
+                }
+            }
+
+            BlendState previousBlendState = base.GraphicsDevice.BlendState;
+            DepthStencilState previousDepthStencilState = base.GraphicsDevice.DepthStencilState;
+            RasterizerState previousRasterizerState = base.GraphicsDevice.RasterizerState;
+            bool previousTextureEnabled = this.basicEffect.TextureEnabled;
+            bool previousVertexColorEnabled = this.basicEffect.VertexColorEnabled;
+            float previousAlpha = this.basicEffect.Alpha;
+            base.GraphicsDevice.BlendState = BlendState.AlphaBlend;
+            base.GraphicsDevice.DepthStencilState = DepthStencilState.DepthRead;
+            base.GraphicsDevice.RasterizerState = RasterizerState.CullNone;
+            this.basicEffect.TextureEnabled = false;
+            this.basicEffect.VertexColorEnabled = true;
+            this.basicEffect.Alpha = 1f;
+            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.TriangleList, vertices.ToArray(), 0, vertices.Count / 3, VertexPTC.VertexDeclaration);
+            }
+            this.basicEffect.TextureEnabled = previousTextureEnabled;
+            this.basicEffect.VertexColorEnabled = previousVertexColorEnabled;
+            this.basicEffect.Alpha = previousAlpha;
+            base.GraphicsDevice.BlendState = previousBlendState;
+            base.GraphicsDevice.DepthStencilState = previousDepthStencilState;
+            base.GraphicsDevice.RasterizerState = previousRasterizerState;
         }
 
         private void DrawRrbSecondaryPoseMarker(RRBFile rrb, int selectedPointIndex, float seconds)
@@ -682,8 +824,7 @@
                 new VertexPTC(position + direction * length, color)
             };
 
-            this.basicEffect.TextureEnabled = false;
-            this.basicEffect.VertexColorEnabled = true;
+            this.PrepareVertexColorEffect();
             foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
             {
                 pass.Apply();
@@ -732,8 +873,7 @@
                 return;
             }
 
-            this.basicEffect.TextureEnabled = false;
-            this.basicEffect.VertexColorEnabled = true;
+            this.PrepareVertexColorEffect();
             List<VertexPTC> lines = new List<VertexPTC>(segments * 2);
             for (int i = 0; i < segments; i++)
             {
@@ -750,27 +890,27 @@
             }
         }
 
-        private Vector3 GetEmitterAnchorPosition(string emitterName)
+        private List<Vector3> GetEmitterAnchorPositions(string emitterName)
         {
-            if (string.IsNullOrWhiteSpace(emitterName) || this.evb?.Models == null)
+            List<Vector3> positions = new List<Vector3>();
+            if (string.IsNullOrWhiteSpace(emitterName) || this.evb?.Particles == null)
             {
-                return Vector3.Zero;
+                return positions;
             }
 
-            foreach (KeyValuePair<int, EVB_Model> modelEntry in this.evb.Models)
+            foreach (EVB_ParticleResource model in this.evb.Particles)
             {
-                EVB_Model model = modelEntry.Value;
                 if (model == null ||
-                    !model.HasPosition ||
-                    !string.Equals(model.Name, emitterName, StringComparison.InvariantCultureIgnoreCase))
+                    model.Position == null ||
+                    !string.Equals(model.ParticleName, emitterName, StringComparison.InvariantCultureIgnoreCase))
                 {
                     continue;
                 }
 
-                return model.Position.toXNAVector();
+                positions.Add(model.Position.toXNAVector());
             }
 
-            return Vector3.Zero;
+            return positions;
         }
 
         private void DrawEmitterBillboard(Vector3 center, EMB_Emitter emitter, LoadedEmitterDefinition emitterDefinition)
@@ -908,6 +1048,7 @@
 
         private void DrawMoveArrows(Vector3 pos)
         {
+            this.PrepareVertexColorEffect();
             Vector3 vector = base.GraphicsDevice.Viewport.Unproject(new Vector3(((float)this.width) / 2f, ((float)this.height) / 2f, 0f), this.basicEffect.Projection, this.basicEffect.View, Matrix.Identity);
             float x = MathHelper.Min((pos - vector).Length(), 250f) * 0.2f;
             List<VertexPTC> list = new List<VertexPTC> {
@@ -952,6 +1093,12 @@
             surfaceWidth = Math.Max(1, surfaceWidth);
             surfaceHeight = Math.Max(1, surfaceHeight);
 
+            if (OperatingSystem.IsLinux())
+            {
+                LinuxWindowEmbedder.Attach(Window.Handle, surfaceHandle, surfaceWidth, surfaceHeight);
+                surfaceHandle = Window.Handle;
+            }
+
             if (!reset || !m_graphicsReady)
             {
                 drawsurface = surfaceHandle;
@@ -967,6 +1114,12 @@
                 m_pendingSurfaceHeight = surfaceHeight;
                 m_pendingSurfaceReset = true;
             }
+        }
+
+        public void FocusSurface()
+        {
+            if (OperatingSystem.IsLinux() && Window?.Handle != IntPtr.Zero)
+                LinuxWindowEmbedder.Focus(Window.Handle);
         }
 
         private void ApplyPendingSurfaceReset()
@@ -1263,16 +1416,14 @@
 
         public bool HasDraggableSelection()
         {
-            return ((this.editmode == 1) && (this.SelectedBrickIndices.Count > 0)) ||
-                   ((this.editmode == 2) && this.rrbEditMode && this.editingRRBindex >= 0 && this.selectedRRBPointIndex != -1) ||
+            return (this.SelectedBrickIndices.Count > 0) ||
+                   (this.editingRRBindex >= 0 && this.selectedRRBPointIndex != -1) ||
                    (this.selectedViewerObject != ViewerSelectionType.None);
         }
 
         public Vector3? GetSelectedViewerPosition()
         {
-            if (this.editmode == 2 &&
-                this.rrbEditMode &&
-                this.editingRRBindex >= 0 &&
+            if (this.editingRRBindex >= 0 &&
                 this.editingRRBindex < this.rrbs.Count &&
                 this.selectedRRBPointIndex != -1)
             {
@@ -1312,9 +1463,7 @@
 
         public void ApplyViewerDragDelta(int axis, float delta)
         {
-            if (this.editmode == 2 &&
-                this.rrbEditMode &&
-                this.editingRRBindex >= 0 &&
+            if (this.editingRRBindex >= 0 &&
                 this.editingRRBindex < this.rrbs.Count &&
                 this.selectedRRBPointIndex != -1)
             {
@@ -2461,6 +2610,16 @@
                     referencedGdbIndices.Add(gdbIndex);
                     AnimatedObjectEntry entry = this.animatedObjects.FirstOrDefault(item => string.Equals(item.Id, this.GetAnimatedObjectId(scene, current.Key, AnimatedObjectType.BdbModel), StringComparison.InvariantCultureIgnoreCase));
                     this.models[gdbName].Draw(this, this.basicEffect, entry?.WorldMatrix ?? CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp), null, this.GetAnimatedMaterialOverrides(entry));
+                }
+
+                foreach (WDB_AnimatedModel animatedModel in scene.AnimatedModels.Values)
+                {
+                    if (animatedModel?.ModelRef?.IndexGDB is int animatedGdbIndex &&
+                        animatedGdbIndex >= 0 &&
+                        animatedGdbIndex < scene.GDBs.Length)
+                    {
+                        referencedGdbIndices.Add(animatedGdbIndex);
+                    }
                 }
 
                 for (int i = 0; i < scene.GDBs.Length; i++)

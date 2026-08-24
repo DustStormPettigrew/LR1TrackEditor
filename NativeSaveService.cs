@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LibLR1.Inspection;
 
 namespace LR1TrackEditor
 {
@@ -9,13 +10,11 @@ namespace LR1TrackEditor
     /// </summary>
     internal static class NativeSaveService
     {
-        public static void SaveAtomic<T>(T asset, string destination, Action<T, string> save, Func<string, T> reload)
-            where T : class
+        public static void SaveAtomic(string format, object asset, string destination)
         {
+            if (string.IsNullOrWhiteSpace(format)) throw new ArgumentException("A registered LibLR1 format is required.", nameof(format));
             if (asset == null) throw new ArgumentNullException(nameof(asset));
             if (string.IsNullOrWhiteSpace(destination)) throw new ArgumentException("A destination is required.", nameof(destination));
-            if (save == null) throw new ArgumentNullException(nameof(save));
-            if (reload == null) throw new ArgumentNullException(nameof(reload));
 
             string target = Path.GetFullPath(destination);
             string directory = Path.GetDirectoryName(target);
@@ -25,8 +24,12 @@ namespace LR1TrackEditor
             string candidate = target + ".lr1trackeditor-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                save(asset, candidate);
-                _ = reload(candidate) ?? throw new InvalidDataException("LibLR1 candidate reload returned no document.");
+                FormatInspection.WriteRegistered(format, asset, candidate);
+                FormatInspectionResult<object> validation = FormatInspection.ReadRegistered(format, candidate);
+                if (!validation.ParseSucceeded)
+                    throw new InvalidDataException("The LibLR1 candidate failed registered reload validation.", validation.ParseException);
+                if (!validation.CanWrite)
+                    throw new InvalidDataException("The LibLR1 candidate reloaded with a write-safety issue: " + (validation.Issue?.Message ?? candidate));
 
                 if (File.Exists(target))
                 {

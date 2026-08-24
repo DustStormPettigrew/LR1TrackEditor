@@ -1,6 +1,6 @@
 # LR1 Track Editor scene validation
 
-Generated: 2026-08-23T22:06:51.5732502+00:00
+Generated: 2026-08-24T18:52:18.8881955+00:00
 
 > Scene projections are downstream consumer evidence only. Native parser fidelity remains owned by LibLR1. All writes target disposable candidates below scratch; source hashes are checked before and after.
 

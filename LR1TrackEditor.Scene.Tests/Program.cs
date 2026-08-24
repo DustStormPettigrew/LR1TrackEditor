@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using LibLR1;
+using LibLR1.Inspection;
 using LR1Tools.Contracts;
 
 namespace LR1TrackEditor.Scene.Tests
@@ -139,11 +140,13 @@ namespace LR1TrackEditor.Scene.Tests
             string rabCandidate = Path.Combine(tempRoot, "candidate.RAB");
             TrackSaveResult rabResult = document.SaveCandidate(document.SourcePath, rabCandidate);
             Assert(rabResult.ReloadValidated && rabResult.SourceUnchanged && File.Exists(rabCandidate), "RAB candidate save reloads without source mutation");
+            Assert(FormatInspection.ReadRegistered("RAB", rabCandidate).CanWrite, "RAB candidate passes the registered LibLR1 write-safety gate");
 
             TrackAssetRecord skbAsset = document.Assets.First(asset => asset.Format == "SKB" && asset.Status == TrackAssetStatus.Resolved);
             string skbCandidate = Path.Combine(tempRoot, "candidate.SKB");
             TrackSaveResult skbResult = document.SaveCandidate(skbAsset.ResolvedPath, skbCandidate);
             Assert(skbResult.ReloadValidated && skbResult.SourceUnchanged && File.Exists(skbCandidate), "SKB saves only through LibLR1 and reloads");
+            Assert(FormatInspection.ReadRegistered("SKB", skbCandidate).CanWrite, "SKB candidate passes the registered LibLR1 write-safety gate");
         }
 
         private static void TestMissingReferences(string rabPath, string tempRoot)
