@@ -20,7 +20,7 @@
     </DockPanel.Styles>
 
     <!-- Menu -->
-    <Menu DockPanel.Dock="Top"
+    <Menu x:Name="EditorMenu" DockPanel.Dock="Top"
           FontSize="12"
           MinHeight="22"
           Padding="0">

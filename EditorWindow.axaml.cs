@@ -79,6 +79,14 @@ namespace LR1TrackEditor
                 m_gameSurfaceInputActive = false;
             };
             MainTabControl.LostFocus += (_, _) => m_tabControlFocused = false;
+            EditorMenu.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == MenuBase.IsOpenProperty)
+                {
+                    m_menuInputActive = EditorMenu.IsOpen;
+                    if (m_menuInputActive) m_gameSurfaceInputActive = false;
+                }
+            };
             GameSurface.GotFocus += (_, _) => ActivateGameSurfaceInput();
             GameSurface.PointerPressed += (_, _) => ActivateGameSurfaceInput();
             GameSurface.PointerWheelChanged += (_, _) => ActivateGameSurfaceInput();
@@ -150,13 +158,18 @@ namespace LR1TrackEditor
         private volatile bool m_containsFocus;
         private volatile bool m_tabControlFocused;
         private volatile bool m_gameSurfaceInputActive;
+        private volatile bool m_menuInputActive;
 
         public bool ContainsFocus => m_containsFocus;
         public bool TabControlFocused => m_tabControlFocused;
-        public bool GameSurfaceInputActive => m_containsFocus && m_gameSurfaceInputActive && !m_tabControlFocused;
+        public bool MenuInputActive => m_menuInputActive;
+        public bool GameSurfaceInputActive => m_containsFocus && m_gameSurfaceInputActive && !m_tabControlFocused && !m_menuInputActive;
 
         private void ActivateGameSurfaceInput()
         {
+            // A polled viewer click may have been queued just before the menu opened.
+            if (EditorMenu.IsOpen) return;
+
             m_gameSurfaceInputActive = true;
             m_tabControlFocused = false;
             GameSurface.Focus();

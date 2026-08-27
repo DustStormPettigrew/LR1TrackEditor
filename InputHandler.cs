@@ -185,7 +185,19 @@
         public static void handleinput(GameView game)
         {
             MouseState state2 = MouseHelper.GetState(game.drawsurface);
-            bool mouseInViewer = game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y);
+            // Menu popups overlap the native viewer; their clicks must stay in Avalonia.
+            if (form.MenuInputActive)
+            {
+                game.mouselock = false;
+                game.IsMouseVisible = true;
+                holdingright = clicked = dragging = justplaced = false;
+                dragaxis = 0;
+                lastscrollvalue = state2.ScrollWheelValue;
+                return;
+            }
+
+            bool mouseInViewer = game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y) &&
+                MouseHelper.IsPointerOverWindow(game.drawsurface);
             bool viewerMousePressed = mouseInViewer &&
                 (state2.LeftButton == ButtonState.Pressed || state2.RightButton == ButtonState.Pressed);
             if (viewerMousePressed &&
@@ -250,7 +262,7 @@
                             game.IsMouseVisible = true;
                         }
                     }
-                    else if (game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y))
+                    else if (mouseInViewer)
                     {
                         if (state2.RightButton == ButtonState.Pressed)
                         {

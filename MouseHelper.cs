@@ -13,6 +13,16 @@ namespace LR1TrackEditor
 
         public static void Install() { }
 
+        public static bool IsPointerOverWindow(IntPtr windowHandle)
+        {
+            if (!OperatingSystem.IsWindows()) return true;
+            if (windowHandle == IntPtr.Zero || !GetCursorPos(out POINT screenPt)) return false;
+
+            // Bounds alone include popups and other windows covering the native viewer.
+            IntPtr hitWindow = WindowFromPoint(screenPt);
+            return hitWindow == windowHandle || IsChild(windowHandle, hitWindow);
+        }
+
         public static MouseState GetState(IntPtr windowHandle)
         {
             if (!OperatingSystem.IsWindows() || windowHandle == IntPtr.Zero)
@@ -50,6 +60,13 @@ namespace LR1TrackEditor
 
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(POINT point);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsChild(IntPtr parent, IntPtr window);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
