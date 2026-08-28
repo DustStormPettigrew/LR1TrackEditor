@@ -24,6 +24,14 @@
         private static Point dragstart = new Point();
         private static int dragaxis;
 
+        public static void ReleaseViewerInput(GameView game)
+        {
+            game.mouselock = false;
+            game.IsMouseVisible = true;
+            holdingright = clicked = dragging = justplaced = false;
+            dragaxis = 0;
+        }
+
         private static Vector3? CalculatePlaceLocation(GameView game, int MouseX, int MouseY)
         {
             Vector3? nullable2;
@@ -184,14 +192,20 @@
 
         public static void handleinput(GameView game)
         {
+            // KeyboardHelper uses global key state on Windows, so never poll it
+            // unless the Avalonia window currently owns focus. This must precede
+            // the mouse-lock and pressed-button activation paths below.
+            if (!form.ContainsFocus)
+            {
+                ReleaseViewerInput(game);
+                return;
+            }
+
             MouseState state2 = MouseHelper.GetState(game.drawsurface);
             // Menu popups overlap the native viewer; their clicks must stay in Avalonia.
             if (form.MenuInputActive)
             {
-                game.mouselock = false;
-                game.IsMouseVisible = true;
-                holdingright = clicked = dragging = justplaced = false;
-                dragaxis = 0;
+                ReleaseViewerInput(game);
                 lastscrollvalue = state2.ScrollWheelValue;
                 return;
             }

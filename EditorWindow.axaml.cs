@@ -72,6 +72,8 @@ namespace LR1TrackEditor
             {
                 m_containsFocus = false;
                 m_gameSurfaceInputActive = false;
+                if (m_game != null)
+                    InputHandler.ReleaseViewerInput(m_game);
             };
             MainTabControl.GotFocus += (_, _) =>
             {
