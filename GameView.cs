@@ -666,7 +666,7 @@
                             path.Vertices.Length - 1, VertexPTC.VertexDeclaration);
                     }
                 }
-                DrawPositionMarkers(new List<Vector3> { path.Vertices[0].Position }, Color.Cyan, 5f);
+                DrawPositionMarkers(new List<Vector3> { path.Vertices[0].Position }, CameraPathEntry.PathColor, 5f);
                 DrawPositionMarkers(new List<Vector3> { path.Vertices[path.Vertices.Length - 1].Position }, Color.Yellow, 5f);
             }
         }
@@ -2695,6 +2695,7 @@
             this.rab = null;
             this.sceneDocument = null;
             this.cameraPaths = Array.Empty<CameraPathEntry>();
+            this.form?.refreshCameraPaths();
             this.sceneRenderData = null;
             this.pwb = null;
             this.wdb = null;

@@ -120,6 +120,9 @@
           <TextBlock Text="Display Groups" FontWeight="Bold"/>
           <CheckBox x:Name="GeneralAIPathsCheckBox" Content="AI Paths"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralCameraPathCheckBox" Content="Camera Path" IsEnabled="False"
+                    x:DataType="local:CameraPathEntry"
+                    IsChecked="{Binding Visible, Mode=TwoWay, FallbackValue=False, TargetNullValue=False}"/>
           <CheckBox x:Name="GeneralEmittersCheckBox" Content="Emitters"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralCollisionCheckBox" Content="Collision Geometry"
@@ -290,7 +293,7 @@
         <DockPanel Margin="4">
           <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
             <TextBlock Text="Imported fly-in camera" FontWeight="Bold"/>
-            <TextBlock Text="Read-only preview. Cyan marks the start; yellow marks the end." TextWrapping="Wrap"/>
+            <TextBlock Text="Read-only preview. Green marks the start; yellow marks the end." TextWrapping="Wrap"/>
             <TextBlock x:Name="CameraPathStatusLabel" TextWrapping="Wrap"/>
           </StackPanel>
           <ListBox x:Name="CameraPathListBox">

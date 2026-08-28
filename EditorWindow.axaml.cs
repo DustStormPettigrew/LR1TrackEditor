@@ -448,14 +448,27 @@ namespace LR1TrackEditor
             });
         }
 
-        public void refreshWDB()
+        public void refreshCameraPaths()
         {
             Dispatcher.UIThread.Post(() =>
             {
                 if (m_game == null) return;
                 CameraPathListBox.ItemsSource = m_game.cameraPaths;
+                // A RAB names one fly-in camera. Both tabs share its observable visibility state.
+                CameraPathEntry cameraPath = m_game.cameraPaths.FirstOrDefault();
+                GeneralCameraPathCheckBox.DataContext = cameraPath;
+                GeneralCameraPathCheckBox.IsEnabled = cameraPath != null;
                 CameraPathStatusLabel.Text = m_game.sceneDocument?.Assets
                     .LastOrDefault(asset => asset.Role == "CameraRigBasename")?.Detail ?? "No track camera imported.";
+            });
+        }
+
+        public void refreshWDB()
+        {
+            refreshCameraPaths();
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null) return;
                 m_game.RebuildSceneObjects();
                 refreshStaticObjects();
                 m_game.RebuildAnimatedObjects();

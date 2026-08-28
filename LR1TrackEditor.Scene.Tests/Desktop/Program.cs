@@ -1,6 +1,10 @@
 using System;
 using System.Linq;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using LibLR1;
+using LR1Tools.Contracts;
 using Microsoft.Xna.Framework;
 
 namespace LR1TrackEditor.Scene.Tests.Desktop
@@ -11,6 +15,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
         {
             try
             {
+                TestCameraPathVisibility();
                 foreach (var pair in new[] { (PWB.COLOR_BLUE, "Blue"), (PWB.COLOR_YELLOW, "Yellow"),
                     (PWB.COLOR_RED, "Red"), (PWB.COLOR_GREEN, "Green") })
                 {
@@ -44,7 +49,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                 file.MoveDisplayPoint(loopIndex, new Vector3(0.013f, -0.017f, 0.03f));
                 Check(Vector3.Distance(file.LoopPosition - file.points[loopIndex].Position, loopOffset) < 0.0001f,
                     "fractional edits keep loop pose aligned with fixed-point node movement");
-                Console.WriteLine("PASS desktop color and route regressions (no GUI startup; no source writes)");
+                Console.WriteLine("PASS desktop camera, color and route regressions (no GUI startup; no source writes)");
                 return 0;
             }
             catch (Exception ex)
@@ -52,6 +57,34 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                 Console.Error.WriteLine(ex);
                 return 1;
             }
+        }
+
+        private static void TestCameraPathVisibility()
+        {
+            var path = new TrackPath { Name = "camera" };
+            path.Nodes.Add(new TrackPathNode { Position = System.Numerics.Vector3.Zero });
+            path.Nodes.Add(new TrackPathNode { Position = System.Numerics.Vector3.One });
+            var entry = new CameraPathEntry(path);
+            Check(entry.Vertices.All(vertex => vertex.Color == Color.LimeGreen), "camera path vertices are green");
+            var general = new CheckBox { DataContext = entry };
+            var cameraTab = new CheckBox { DataContext = entry };
+            using var generalBinding = general.Bind(ToggleButton.IsCheckedProperty,
+                new Binding(nameof(CameraPathEntry.Visible)) { Mode = BindingMode.TwoWay, FallbackValue = false, TargetNullValue = false });
+            using var cameraBinding = cameraTab.Bind(ToggleButton.IsCheckedProperty,
+                new Binding(nameof(CameraPathEntry.Visible)) { Mode = BindingMode.TwoWay });
+            Check(general.IsChecked == true && cameraTab.IsChecked == true, "both camera visibility controls initialize checked");
+            general.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+            Check(!entry.Visible && cameraTab.IsChecked == false, "General checkbox hides camera path and updates Camera Path checkbox");
+            cameraTab.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+            Check(entry.Visible && general.IsChecked == true, "Camera Path checkbox shows path and updates General checkbox");
+            general.DataContext = null;
+            Check(general.IsChecked == false, "General camera checkbox clears when the imported path is unloaded");
+            var replacement = new CameraPathEntry(path);
+            general.DataContext = replacement;
+            cameraTab.DataContext = replacement;
+            general.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+            Check(!replacement.Visible && cameraTab.IsChecked == false && entry.Visible,
+                "reloading binds both checkboxes to the new camera without changing the old path");
         }
 
         private static void Check(bool condition, string description)
