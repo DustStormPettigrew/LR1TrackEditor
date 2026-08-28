@@ -150,13 +150,16 @@ namespace LR1TrackEditor.Scene
                     GetArrayValue(wdb.SDBs, model.ModelRef.IndexSDB), true, true, "SDB");
                 if (adb?.Value is not ADB animation || sdb?.Value is not SDB skeleton)
                     throw new InvalidDataException("The camera ADB or SDB could not be resolved.");
-                TrackPath path = FlyInCameraPathAdapter.ToPath(camera, model, animation, skeleton, track.CameraRigBasename);
-                path.SourcePath = mainScene.ResolvedPath;
-                path.Metadata["AnimationSourcePath"] = adb.Path;
-                path.Metadata["SkeletonSourcePath"] = sdb.Path;
-                m_scene.Paths.Add(path);
+                List<TrackPath> paths = FlyInCameraPathAdapter.ToPaths(camera, model, animation, skeleton, track.CameraRigBasename);
+                foreach (TrackPath path in paths)
+                {
+                    path.SourcePath = mainScene.ResolvedPath;
+                    path.Metadata["AnimationSourcePath"] = adb.Path;
+                    path.Metadata["SkeletonSourcePath"] = sdb.Path;
+                    m_scene.Paths.Add(path);
+                }
                 projected = true;
-                detail = "Read-only fly-in camera path projected from WDB, ADB part zero and SDB.";
+                detail = "Read-only fly-in camera path segments projected from WDB, ADB part zero and SDB.";
             }
             catch (Exception ex) when (ex is InvalidDataException || ex is NotSupportedException || ex is OverflowException)
             {

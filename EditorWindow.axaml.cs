@@ -515,12 +515,59 @@ namespace LR1TrackEditor
             if (m_game == null) return;
             if (StaticObjectListBox.SelectedItem is SceneObjectEntry selectedEntry)
             {
+                m_game.ClearTriggerSelection();
                 m_game.selectedViewerObject = ViewerSelectionType.SceneObject;
                 m_game.selectedSceneObjectId = selectedEntry.Id;
                 m_game.selectedStartPositionKey = -1;
                 m_game.selectedCheckpointIndex = -1;
                 m_game.selectedRRBPointIndex = -1;
             }
+        }
+
+        private void TriggerList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (m_game == null || TriggerListBox.SelectedItem is not TriggerEntry selectedEntry)
+                return;
+
+            m_game.ClearViewerSelectionExceptTrigger();
+            m_game.selectedTriggerSource = selectedEntry.Source;
+            m_game.selectedTriggerIndex = selectedEntry.Index;
+        }
+
+        public void SelectTrigger(string source, int index)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                TriggerEntry selected = (TriggerListBox.ItemsSource as IEnumerable<TriggerEntry>)?.FirstOrDefault(entry =>
+                    entry.Index == index && string.Equals(entry.Source, source, StringComparison.OrdinalIgnoreCase));
+                if (selected == null)
+                    return;
+                MainTabControl.SelectedIndex = 5;
+                TriggerListBox.SelectedItem = selected;
+            });
+        }
+
+        public void SelectSceneObject(string id)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (m_game == null || string.IsNullOrWhiteSpace(id))
+                    return;
+
+                AnimatedObjectEntry animated = m_game.animatedObjects.FirstOrDefault(entry =>
+                    string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (animated != null)
+                {
+                    MainTabControl.SelectedIndex = 7;
+                    AnimatedObjectListBox.SelectedItem = (AnimatedObjectListBox.ItemsSource as IEnumerable<AnimatedObjectEntry>)?.FirstOrDefault(entry =>
+                        string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
+                    return;
+                }
+
+                MainTabControl.SelectedIndex = 6;
+                StaticObjectListBox.SelectedItem = (StaticObjectListBox.ItemsSource as IEnumerable<SceneObjectEntry>)?.FirstOrDefault(entry =>
+                    string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
+            });
         }
 
         public void refreshTRB()
@@ -1492,6 +1539,7 @@ namespace LR1TrackEditor
 
             if (m_game != null)
             {
+                m_game.ClearTriggerSelection();
                 m_game.selectedViewerObject = ViewerSelectionType.SceneObject;
                 m_game.selectedSceneObjectId = selectedEntry.Id;
                 m_game.selectedStartPositionKey = -1;

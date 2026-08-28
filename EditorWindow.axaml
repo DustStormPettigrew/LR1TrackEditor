@@ -332,6 +332,7 @@
             </Grid>
           </StackPanel>
           <ListBox x:Name="TriggerListBox" Margin="0,8,0,0"
+                   SelectionChanged="TriggerList_SelectionChanged"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.Styles>
               <Style Selector="ListBoxItem">

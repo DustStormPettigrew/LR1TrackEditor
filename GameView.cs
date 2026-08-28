@@ -121,6 +121,8 @@
         public Vector3? placingposition;
         public BoundingBox[] dragarrowhitboxes;
         public ViewerSelectionType selectedViewerObject = ViewerSelectionType.None;
+        public string selectedTriggerSource = string.Empty;
+        public int selectedTriggerIndex = -1;
         public int selectedStartPositionKey = -1;
         public int selectedCheckpointIndex = -1;
         public string selectedSceneObjectId = string.Empty;
@@ -344,6 +346,7 @@
                     this.DrawScene(extraScene);
                 }
             }
+            this.DrawSelectedSceneObjectBounds();
             CollisionModelInstance[] collisionModelSnapshot = this.collisionModels.ToArray();
             if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision))
             {
@@ -363,8 +366,8 @@
                 };
                 Material selectedCheckpointCollisionMaterial = new Material
                 {
-                    ambientcolor = Microsoft.Xna.Framework.Color.Lime,
-                    diffusecolor = Microsoft.Xna.Framework.Color.Lime,
+                    ambientcolor = Microsoft.Xna.Framework.Color.White,
+                    diffusecolor = Microsoft.Xna.Framework.Color.White,
                     alpha = 255
                 };
                 Material linkedCheckpointCollisionMaterial = new Material
@@ -515,12 +518,12 @@
 
             if (this.environmentTriggerFile != null && this.doDrawEnvironmentTRB)
             {
-                DrawTriggers(this.environmentTriggerFile, new Microsoft.Xna.Framework.Color(255, 140, 0), 7f);
+                DrawTriggers(this.environmentTriggerFile, "ENVIRON", Microsoft.Xna.Framework.Color.Red, 7f);
             }
 
             if (this.mainTriggerFile != null && this.doDrawMainTRB)
             {
-                DrawTriggers(this.mainTriggerFile, new Microsoft.Xna.Framework.Color(255, 0, 255), 7f);
+                DrawTriggers(this.mainTriggerFile, "MAIN", Microsoft.Xna.Framework.Color.Red, 7f);
             }
 
             // Draw EMB emitter positions and textured billboards when supported.
@@ -563,9 +566,7 @@
             Vector3? selectedViewerPosition = this.GetSelectedViewerPosition();
             if (selectedViewerPosition != null)
             {
-                Microsoft.Xna.Framework.Color selectionColor = this.selectedViewerObject == ViewerSelectionType.StartPosition
-                    ? Loader.GetNpcBaseColor(this.selectedStartPositionKey)
-                    : new Microsoft.Xna.Framework.Color(255, 255, 0);
+                Microsoft.Xna.Framework.Color selectionColor = Microsoft.Xna.Framework.Color.White;
                 this.DrawPositionMarkers(new List<Vector3> { selectedViewerPosition.Value }, selectionColor, 12f);
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
                 this.DrawMoveArrows(selectedViewerPosition.Value);
@@ -863,7 +864,7 @@
             return new Microsoft.Xna.Framework.Color(r, g, b);
         }
 
-        private void DrawTriggers(TRB triggerFile, Microsoft.Xna.Framework.Color color, float markerSize)
+        private void DrawTriggers(TRB triggerFile, string source, Microsoft.Xna.Framework.Color color, float markerSize)
         {
             List<Vector3> positions = new List<Vector3>();
             if (triggerFile?.Triggers == null)
@@ -871,21 +872,32 @@
                 return;
             }
 
-            foreach (TRB_Unknown27 entry in triggerFile.Triggers)
+            for (int i = 0; i < triggerFile.Triggers.Length; i++)
             {
+                TRB_Unknown27 entry = triggerFile.Triggers[i];
                 if (entry != null && entry.HasPosition)
                 {
                     Vector3 position = entry.Position.toXNAVector();
                     positions.Add(position);
                     if (entry.Radius > 0f)
                     {
-                        DrawRadiusRing(position, entry.Radius, color);
+                        DrawRadiusRing(position, entry.Radius,
+                            IsTriggerSelected(source, i) ? Microsoft.Xna.Framework.Color.White : color);
                     }
                 }
             }
 
             DrawPositionMarkers(positions, color, markerSize);
+            if (this.selectedTriggerIndex >= 0 && IsTriggerSelected(source, this.selectedTriggerIndex) &&
+                this.selectedTriggerIndex < triggerFile.Triggers.Length && triggerFile.Triggers[this.selectedTriggerIndex]?.HasPosition == true)
+            {
+                DrawPositionMarkers(new List<Vector3> { triggerFile.Triggers[this.selectedTriggerIndex].Position.toXNAVector() },
+                    Microsoft.Xna.Framework.Color.White, markerSize + 2f);
+            }
         }
+
+        private bool IsTriggerSelected(string source, int index) =>
+            this.selectedTriggerIndex == index && string.Equals(this.selectedTriggerSource, source, StringComparison.OrdinalIgnoreCase);
 
         private void DrawRadiusRing(Vector3 center, float radius, Microsoft.Xna.Framework.Color color)
         {
@@ -1434,6 +1446,8 @@
             this.selectedCheckpointIndex = -1;
             this.selectedRRBPointIndex = -1;
             this.selectedSceneObjectId = string.Empty;
+            this.selectedTriggerSource = string.Empty;
+            this.selectedTriggerIndex = -1;
         }
 
         public bool HasDraggableSelection()
@@ -2684,6 +2698,29 @@
             }
         }
 
+        private void DrawSelectedSceneObjectBounds()
+        {
+            SceneObjectEntry entry = this.GetSelectedSceneObject();
+            if (this.selectedViewerObject != ViewerSelectionType.SceneObject || entry == null ||
+                string.IsNullOrWhiteSpace(entry.ModelName) || !this.models.TryGetValue(entry.ModelName, out Model model) ||
+                model.parts.Count == 0)
+            {
+                return;
+            }
+
+            model.DrawBoundingBox(this, this.basicEffect, this.GetSceneObjectWorldMatrix(entry));
+        }
+
+        private Matrix GetSceneObjectWorldMatrix(SceneObjectEntry entry)
+        {
+            Matrix matrix = CreateWorldMatrix(GetSceneObjectPosition(entry), GetSceneObjectForward(entry), GetSceneObjectUp(entry));
+            AnimatedObjectEntry animated = this.animatedObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, entry?.Id, StringComparison.InvariantCultureIgnoreCase));
+            return animated != null && entry.ObjectType == AnimatedObjectType.AnimatedModel
+                ? this.GetAnimatedObjectMatrix(animated)
+                : matrix;
+        }
+
         private static Matrix CreateWorldMatrix(LRVector3 position, LRVector3 rotationFwd, LRVector3 rotationUp)
         {
             return Utils.CreateWorldMatrix(position, rotationFwd, rotationUp);
@@ -2748,6 +2785,7 @@
 
         public void Select(int mousex, int mousey, bool multiselect)
         {
+            this.ClearTriggerSelection();
             Vector3 position = base.GraphicsDevice.Viewport.Unproject(new Vector3((float)mousex, (float)mousey, 0f), this.basicEffect.Projection, this.basicEffect.View, Matrix.Identity);
             Vector3 direction = base.GraphicsDevice.Viewport.Unproject(new Vector3((float)mousex, (float)mousey, 1f), this.basicEffect.Projection, this.basicEffect.View, Matrix.Identity) - position;
             direction.Normalize();
@@ -2794,6 +2832,7 @@
                     this.editingRRBindex = selectedPathIndex;
                     this.selectedRRBPointIndex = selectedPointIndex;
                     this.selectedViewerObject = ViewerSelectionType.None;
+                    this.ClearTriggerSelection();
                     this.form.SelectRrbNode(selectedPathIndex, selectedPointIndex);
                 }
                 else
@@ -2838,17 +2877,57 @@
                     }
                 }
 
-                if (selectedType == ViewerSelectionType.StartPosition)
+                string hitTriggerSource = string.Empty;
+                int hitTriggerIndex = -1;
+                if (this.doDrawEnvironmentTRB)
+                    ConsiderTriggerHit(this.environmentTriggerFile, "ENVIRON", input, ref maxValue, ref hitTriggerSource, ref hitTriggerIndex);
+                if (this.doDrawMainTRB)
+                    ConsiderTriggerHit(this.mainTriggerFile, "MAIN", input, ref maxValue, ref hitTriggerSource, ref hitTriggerIndex);
+
+                foreach (SceneObjectEntry entry in this.sceneObjects)
                 {
+                    if (string.IsNullOrWhiteSpace(entry.ModelName) || !this.models.TryGetValue(entry.ModelName, out Model model) || model.parts.Count == 0)
+                        continue;
+                    Matrix objectMatrix = GetSceneObjectWorldMatrix(entry);
+                    float? hit = input.Intersects(model.boundingbox.Transform(objectMatrix));
+                    if (hit != null && hit.Value < maxValue)
+                    {
+                        maxValue = hit.Value;
+                        selectedType = ViewerSelectionType.SceneObject;
+                        selectedIndex = this.sceneObjects.IndexOf(entry);
+                    }
+                }
+
+                if (hitTriggerIndex >= 0 && selectedType == ViewerSelectionType.None)
+                {
+                    this.selectedTriggerSource = hitTriggerSource;
+                    this.selectedTriggerIndex = hitTriggerIndex;
+                    this.ClearViewerSelectionExceptTrigger();
+                    this.form.SelectTrigger(hitTriggerSource, hitTriggerIndex);
+                }
+                else if (selectedType == ViewerSelectionType.StartPosition)
+                {
+                    this.ClearTriggerSelection();
                     this.selectedViewerObject = ViewerSelectionType.StartPosition;
                     this.selectedStartPositionKey = selectedIndex;
                     this.selectedCheckpointIndex = -1;
                 }
                 else if (selectedType == ViewerSelectionType.Checkpoint)
                 {
+                    this.ClearTriggerSelection();
                     this.selectedViewerObject = ViewerSelectionType.Checkpoint;
                     this.selectedCheckpointIndex = selectedIndex;
                     this.selectedStartPositionKey = -1;
+                }
+                else if (selectedType == ViewerSelectionType.SceneObject)
+                {
+                    this.ClearTriggerSelection();
+                    SceneObjectEntry entry = this.sceneObjects[selectedIndex];
+                    this.selectedViewerObject = ViewerSelectionType.SceneObject;
+                    this.selectedSceneObjectId = entry.Id;
+                    this.selectedStartPositionKey = -1;
+                    this.selectedCheckpointIndex = -1;
+                    this.form.SelectSceneObject(entry.Id);
                 }
                 else
                 {
@@ -2956,6 +3035,40 @@
                         item = num3;
                     }
                     num3++;
+                }
+            }
+        }
+
+        public void ClearTriggerSelection()
+        {
+            this.selectedTriggerSource = string.Empty;
+            this.selectedTriggerIndex = -1;
+        }
+
+        public void ClearViewerSelectionExceptTrigger()
+        {
+            this.selectedViewerObject = ViewerSelectionType.None;
+            this.selectedStartPositionKey = -1;
+            this.selectedCheckpointIndex = -1;
+            this.selectedRRBPointIndex = -1;
+            this.selectedSceneObjectId = string.Empty;
+        }
+
+        private static void ConsiderTriggerHit(TRB triggerFile, string source, Ray ray, ref float maxValue, ref string selectedSource, ref int selectedIndex)
+        {
+            if (triggerFile?.Triggers == null) return;
+            for (int i = 0; i < triggerFile.Triggers.Length; i++)
+            {
+                TRB_Unknown27 trigger = triggerFile.Triggers[i];
+                if (trigger?.HasPosition != true) continue;
+                Vector3 position = trigger.Position.toXNAVector();
+                float size = Math.Max(7f, trigger.Radius);
+                float? hit = ray.Intersects(new BoundingBox(position - new Vector3(size), position + new Vector3(size)));
+                if (hit != null && hit.Value < maxValue)
+                {
+                    maxValue = hit.Value;
+                    selectedSource = source;
+                    selectedIndex = i;
                 }
             }
         }
