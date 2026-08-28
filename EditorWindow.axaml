@@ -108,15 +108,9 @@
               <Setter Property="Padding" Value="8,3"/>
               <Setter Property="Margin" Value="1,2,1,0"/>
               <Setter Property="MinHeight" Value="26"/>
-              <Setter Property="Background" Value="#ECECEC"/>
-              <Setter Property="BorderBrush" Value="#B8B8B8"/>
-              <Setter Property="BorderThickness" Value="1"/>
             </Style>
             <Style Selector="TabItem:selected">
               <Setter Property="FontWeight" Value="SemiBold"/>
-              <Setter Property="Background" Value="#DCEBFF"/>
-              <Setter Property="BorderBrush" Value="#2D7DCE"/>
-              <Setter Property="BorderThickness" Value="1,1,1,2"/>
             </Style>
           </TabControl.Styles>
 
