@@ -206,6 +206,12 @@ publish/
 # Note: Comment the next line if you want to checkin your web deploy settings,
 # but database connection strings (with potential passwords) will be unencrypted
 *.pubxml
+!Properties/PublishProfiles/SingleFile-win-x64.pubxml
+!Properties/PublishProfiles/SingleFile-win-arm64.pubxml
+!Properties/PublishProfiles/SingleFile-linux-x64.pubxml
+!Properties/PublishProfiles/SingleFile-linux-arm64.pubxml
+!Properties/PublishProfiles/SingleFile-osx-x64.pubxml
+!Properties/PublishProfiles/SingleFile-osx-arm64.pubxml
 *.publishproj
 
 # Microsoft Azure Web App publish settings. Comment the next line if you want to

@@ -12,6 +12,18 @@ dotnet build .\LR1TrackEditor.csproj -c Release
 
 Windows builds use MonoGame WindowsDX. macOS and Linux builds use MonoGame DesktopGL. The 3D viewer is embedded in the editor on Windows and through X11/XWayland on Linux; the macOS build currently opens it in a separate MonoGame window.
 
+## Single-file publishing
+
+Self-contained profiles are included for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`. For example:
+
+```powershell
+dotnet publish .\LR1TrackEditor.csproj -c Release -p:PublishProfile=SingleFile-win-x64
+```
+
+Replace `win-x64` with the required runtime identifier. Output goes to `bin/Publish/SingleFile-<runtime>/`. Profiles select the graphics backend and CPU target from the destination platform, including when publishing from another operating system.
+
+Native libraries and content are bundled for extraction at startup; the target needs a writable extraction directory and its usual graphics/desktop libraries. Trimming is disabled. Publishing does not verify runtime or embedded-viewer behavior on that platform; each OS/architecture still needs a desktop smoke test before distribution.
+
 ## macOS Intel release
 
 ```powershell

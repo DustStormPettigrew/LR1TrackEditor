@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Resolve profile RIDs before choosing the target framework, CPU and graphics backend. -->
+  <Import Project="$(MSBuildSDKsPath)\Microsoft.NET.Sdk\targets\Microsoft.NET.Sdk.ImportPublishProfile.targets"
+          Condition="'$(PublishProfileImported)' != 'true' and ('$(PublishProfile)' != '' or '$(PublishProfileFullPath)' != '')" />
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWindowsDirectX Condition="'$(RuntimeIdentifier)' == ''">$([MSBuild]::IsOSPlatform('Windows'))</UseWindowsDirectX>
@@ -6,7 +10,8 @@
     <TargetFramework Condition="'$(UseWindowsDirectX)' == 'true'">net8.0-windows</TargetFramework>
     <TargetFramework Condition="'$(UseWindowsDirectX)' != 'true'">net8.0</TargetFramework>
     <SupportedOSPlatformVersion Condition="'$(UseWindowsDirectX)' == 'true'">7.0</SupportedOSPlatformVersion>
-    <PlatformTarget>x64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' != 'win-arm64' and '$(RuntimeIdentifier)' != 'linux-arm64' and '$(RuntimeIdentifier)' != 'osx-arm64'">x64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64' or '$(RuntimeIdentifier)' == 'linux-arm64' or '$(RuntimeIdentifier)' == 'osx-arm64'">AnyCPU</PlatformTarget>
     <AssemblyName>LR1TrackEditor</AssemblyName>
     <RootNamespace>LR1TrackEditor</RootNamespace>
     <Nullable>disable</Nullable>
