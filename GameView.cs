@@ -76,6 +76,7 @@
         public WDB wdb = null;
         public RAB rab = null;
         public TrackSceneDocument sceneDocument = null;
+        public CameraPathEntry[] cameraPaths = Array.Empty<CameraPathEntry>();
         public TrackRenderData sceneRenderData = null;
         public SPB spb = null;
         public CPB cpb = null;
@@ -297,6 +298,7 @@
                     index++;
                 }
             }
+            DrawCameraPaths();
             RRBFile[] rrbSnapshot = this.rrbs.ToArray();
             flag = (rrbSnapshot.Length <= 0) || !this.doDrawRRB;
             if (!flag)
@@ -647,6 +649,26 @@
             }
 
             return result;
+        }
+
+        private void DrawCameraPaths()
+        {
+            foreach (CameraPathEntry path in this.cameraPaths)
+            {
+                if (!path.Visible || path.Vertices.Length == 0) continue;
+                this.PrepareVertexColorEffect();
+                if (path.Vertices.Length > 1)
+                {
+                    foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+                    {
+                        pass.Apply();
+                        this.GraphicsDevice.DrawUserPrimitives(PrimitiveType.LineStrip, path.Vertices, 0,
+                            path.Vertices.Length - 1, VertexPTC.VertexDeclaration);
+                    }
+                }
+                DrawPositionMarkers(new List<Vector3> { path.Vertices[0].Position }, Color.Cyan, 5f);
+                DrawPositionMarkers(new List<Vector3> { path.Vertices[path.Vertices.Length - 1].Position }, Color.Yellow, 5f);
+            }
         }
 
         private void DrawSelectedRrbPath(RRBFile rrb, float seconds)
@@ -2672,6 +2694,7 @@
             this.track = false;
             this.rab = null;
             this.sceneDocument = null;
+            this.cameraPaths = Array.Empty<CameraPathEntry>();
             this.sceneRenderData = null;
             this.pwb = null;
             this.wdb = null;

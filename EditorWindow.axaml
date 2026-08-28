@@ -286,6 +286,26 @@
         </DockPanel>
       </TabItem>
 
+      <TabItem Header="Camera Path">
+        <DockPanel Margin="4">
+          <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
+            <TextBlock Text="Imported fly-in camera" FontWeight="Bold"/>
+            <TextBlock Text="Read-only preview. Cyan marks the start; yellow marks the end." TextWrapping="Wrap"/>
+            <TextBlock x:Name="CameraPathStatusLabel" TextWrapping="Wrap"/>
+          </StackPanel>
+          <ListBox x:Name="CameraPathListBox">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:CameraPathEntry">
+                <StackPanel Spacing="2">
+                  <CheckBox Content="{Binding Name}" IsChecked="{Binding Visible, Mode=TwoWay}"/>
+                  <TextBlock Text="{Binding Detail}" FontSize="11" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </TabItem>
+
       <!-- Triggers Tab -->
       <TabItem Header="Triggers">
         <DockPanel Margin="8">

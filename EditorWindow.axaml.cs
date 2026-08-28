@@ -387,7 +387,7 @@ namespace LR1TrackEditor
             }
 
             PWBListBox.IsEnabled = true;
-            foreach (var b in m_game.pwb.ColorBricks.Select((cb, i) => new Brick { Position = cb.Position, colored = true, Color = BrickFromColorByte(cb.Color), index = i }))
+            foreach (var b in m_game.pwb.ColorBricks.Select((cb, i) => new Brick { Position = cb.Position, colored = true, Color = cb.ColorString(), index = i }))
                 items.Add(b);
             foreach (var b in m_game.pwb.WhiteBricks.Select((wb, i) => new Brick { Position = wb.Position, colored = false, Color = "White", index = i }))
                 items.Add(b);
@@ -404,15 +404,6 @@ namespace LR1TrackEditor
             }
         }
 
-        private static string BrickFromColorByte(byte colorByte) => colorByte switch
-        {
-            0x2a => "Red",
-            0x2c => "Yellow",
-            0x2d => "Green",
-            0x2b => "Blue",
-            _ => "White"
-        };
-
         public void refreshRRB()
         {
             Dispatcher.UIThread.Post(() =>
@@ -425,7 +416,7 @@ namespace LR1TrackEditor
                         Name = rrb.getname(),
                         Display = rrb.display,
                         Color = rrb.color,
-                        FirstActiveNodeIndex = rrb.ActiveNodeStart,
+                        LoopPointIndex = rrb.rrbfile.LoopPointIndex,
                         ActivePointCount = rrb.points?.Count ?? 0,
                         NativeNodeCount = rrb.rrbfile?.PathPoints?.Length ?? 0
                     })
@@ -462,6 +453,9 @@ namespace LR1TrackEditor
             Dispatcher.UIThread.Post(() =>
             {
                 if (m_game == null) return;
+                CameraPathListBox.ItemsSource = m_game.cameraPaths;
+                CameraPathStatusLabel.Text = m_game.sceneDocument?.Assets
+                    .LastOrDefault(asset => asset.Role == "CameraRigBasename")?.Detail ?? "No track camera imported.";
                 m_game.RebuildSceneObjects();
                 refreshStaticObjects();
                 m_game.RebuildAnimatedObjects();
@@ -1206,7 +1200,7 @@ namespace LR1TrackEditor
             {
                 DisplayPointIndex = RRBFile.SecondaryPosePointIndex,
                 Kind = "0x2A",
-                NativeNodeIndex = "secondary position",
+                NativeNodeIndex = "loop position",
                 X = p_rrb.LoopPosition.X,
                 Y = p_rrb.LoopPosition.Y,
                 Z = p_rrb.LoopPosition.Z
@@ -1218,7 +1212,7 @@ namespace LR1TrackEditor
         {
             string nativeIndex = p_pathIndex == 0
                 ? "origin"
-                : (p_rrb.ActiveNodeStart + p_pathIndex - 1).ToString(Ci);
+                : (p_pathIndex - 1).ToString(Ci);
             return new RrbNodeEntry
             {
                 DisplayPointIndex = p_pathIndex,

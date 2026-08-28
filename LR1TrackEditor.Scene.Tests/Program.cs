@@ -5,6 +5,8 @@ using System.Linq;
 using System.Numerics;
 using LibLR1;
 using LibLR1.Inspection;
+using LibLR1.Utils;
+using LR1Tools.Adapters;
 using LR1Tools.Contracts;
 
 namespace LR1TrackEditor.Scene.Tests
@@ -34,6 +36,13 @@ namespace LR1TrackEditor.Scene.Tests
                 TestGeometry(document);
                 TestGameplayProjections(document);
                 TestAnimations(document);
+                TestFlyInCamera(document);
+                TestRouteProjection(document);
+                if (args.Length > 1)
+                {
+                    TestRouteCorpus(Path.GetFullPath(args[1]));
+                    TestCameraCorpus(Path.GetFullPath(args[1]));
+                }
                 TestProvenance(document);
                 TestRenderInput(document);
                 TestDirtyUndo(document);
@@ -101,6 +110,108 @@ namespace LR1TrackEditor.Scene.Tests
             Assert(document.Scene.MaterialAnimations.Count > 0, "material animation references projected");
             Assert(document.Scene.Objects.Any(item => !string.IsNullOrWhiteSpace(item.AnimationRef) || !string.IsNullOrWhiteSpace(item.AnimationSourceName)),
                 "animated WDB objects retain animation references");
+        }
+
+        private static void TestRouteProjection(TrackSceneDocument document)
+        {
+            foreach (TrackPath path in document.Scene.NpcPaths)
+            {
+                Assert(document.TryGetNativeAsset(path.SourcePath, out RRB route), "route projection retains native source");
+                Vector3[] positions = RRBAdapter.GetNodePositions(route);
+                Assert(path.Nodes.Count == route.PathPoints.Length && positions.Length == path.Nodes.Count,
+                    "RRB projection retains leading nodes before the loop index");
+                Assert(path.Nodes.Select(node => node.Position).SequenceEqual(positions), "shared and desktop RRB coordinates agree");
+                Vector3 first = new Vector3(route.StartPosition.X + route.PathPoints[0].DeltaX.AsFloat,
+                    route.StartPosition.Y + route.PathPoints[0].DeltaY.AsFloat, route.StartPosition.Z + route.PathPoints[0].DeltaZ.AsFloat);
+                Assert(Vector3.Distance(first, positions[0]) < 0.0001f, "RRB starts with native node zero, not the loop node");
+            }
+        }
+
+        private static void TestRouteCorpus(string root)
+        {
+            string[] files = Directory.GetFiles(root, "*.RRB", SearchOption.AllDirectories);
+            float maximumError = 0;
+            foreach (string file in files)
+            {
+                RRB route = new RRB(file);
+                Vector3[] positions = RRBAdapter.GetNodePositions(route);
+                if (route.LoopPointIndex < 0 || route.LoopPointIndex >= positions.Length)
+                    throw new Exception("Invalid loop index: " + file);
+                float error = Vector3.Distance(positions[route.LoopPointIndex],
+                    new Vector3(route.LoopPosition.X, route.LoopPosition.Y, route.LoopPosition.Z));
+                maximumError = Math.Max(maximumError, error);
+            }
+            Assert(files.Length > 0 && maximumError < 0.002f,
+                files.Length + " corpus RRB loop anchors agree with cumulative positions; max error=" + maximumError);
+        }
+
+        private static void TestCameraCorpus(string root)
+        {
+            int named = 0, absent = 0;
+            foreach (string file in Directory.GetFiles(root, "*.RAB", SearchOption.AllDirectories))
+            {
+                TrackSceneDocument document = TrackSceneDocument.Open(file, new TrackDocumentOptions
+                {
+                    IncludeBackgroundScenes = false, IncludeCollision = false, IncludeGameplayObjects = false,
+                    IncludeRouteRecords = false, IncludeUnsupportedReferences = false
+                });
+                bool hasCamera = !string.IsNullOrWhiteSpace(document.Header.Track.CameraRigBasename);
+                TrackPath[] paths = document.Scene.Paths.Where(path => path.Metadata.TryGetValue("Kind", out string kind) && kind == "FlyInCamera").ToArray();
+                if (hasCamera)
+                {
+                    if (paths.Length != 1 || paths[0].Nodes.Count == 0)
+                        throw new Exception("Named fly-in camera not projected: " + file);
+                    named++;
+                }
+                else
+                {
+                    if (paths.Length != 0) throw new Exception("Invented fly-in camera for: " + file);
+                    absent++;
+                }
+            }
+            Assert(named > 0, named + " named corpus fly-in cameras imported; " + absent + " unnamed tracks remain without a camera path");
+        }
+
+        private static void TestFlyInCamera(TrackSceneDocument document)
+        {
+            if (string.IsNullOrWhiteSpace(document.Header.Track.CameraRigBasename)) return;
+            TrackPath path = document.Scene.Paths.Single(item => item.Metadata.TryGetValue("Kind", out string kind) && kind == "FlyInCamera");
+            Assert(path.Name == document.Header.Track.CameraRigBasename && path.Nodes.Count > 1, "RAB-named fly-in camera imported as a path");
+            Assert(path.Metadata["ReadOnly"] == "true" && !document.IsEditable(path.Metadata["AnimationSourcePath"])
+                && !document.IsEditable(path.Metadata["SkeletonSourcePath"]), "camera rig dependencies remain read-only");
+            Assert(document.Assets.Any(asset => asset.Role == "CameraRigBasename" && asset.Projected), "camera import has explicit asset status");
+
+            // Replace data only in fresh in-memory native objects; never write corpus files.
+            ADB animation = new ADB(path.Metadata["AnimationSourcePath"]);
+            SDB skeleton = new SDB(path.Metadata["SkeletonSourcePath"]);
+            ADB_Meta part = animation.Parts.Values.First();
+            part.TrackIndex = 0;
+            part.FrameCount = 3;
+            part.Velocity = new LRVector3();
+            animation.Tracks = new[] { new ADB_Pointer(), new ADB_Pointer { PositionKeyCount = 2 } };
+            animation.TrackData.Vertices = new[] { new LRVector3(1, 0, 0), new LRVector3(3, 0, 0) };
+            animation.TrackData.Keys = new[] { 0, 2 };
+            Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
+            skeleton.Nodes = new Dictionary<string, SDB_Bone>
+            {
+                ["root"] = new SDB_Bone(new LRVector3(10, 0, 0), new LRQuaternion(turn.X, turn.Y, turn.Z, turn.W), false, ""),
+                ["camera"] = new SDB_Bone(new LRVector3(999, 0, 0), new LRQuaternion(0, 0, 0, 1), true, "root")
+            };
+            var camera = new WDB_Camera { Model = new WDB_Ref_CameraModel { AnimatedModelId = 0, BoneId = 1 } };
+            var model = new WDB_AnimatedModel { Position = new LRVector3(100, 0, 0),
+                RotationFwd = new LRVector3(1, 0, 0), RotationUp = new LRVector3(0, 0, 1) };
+            TrackPath preview = FlyInCameraPathAdapter.ToPath(camera, model, animation, skeleton, "fixture");
+            Assert(preview.Nodes.Count == 9 && !preview.Closed, "camera preview samples non-looping part through frame count minus one");
+            Assert(Vector3.Distance(preview.Nodes[0].Position, new Vector3(110, 1, 0)) < 0.0001f,
+                "camera animation replaces child position and composes parent and entity transforms once");
+            Assert(Vector3.Distance(preview.Nodes[4].Position, new Vector3(110, 2, 0)) < 0.0001f
+                && Vector3.Distance(preview.Nodes[^1].Position, new Vector3(110, 3, 0)) < 0.0001f,
+                "camera interpolation and endpoint follow the selected bone");
+            animation.Tracks[1].PositionFrameIndex = 99;
+            bool rejected = false;
+            try { FlyInCameraPathAdapter.ToPath(camera, model, animation, skeleton, "invalid"); }
+            catch (InvalidDataException) { rejected = true; }
+            Assert(rejected, "invalid camera channel indices are rejected without guessed positions");
         }
 
         private static void TestProvenance(TrackSceneDocument document)

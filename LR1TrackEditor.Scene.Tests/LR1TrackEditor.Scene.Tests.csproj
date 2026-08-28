@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Desktop\**\*.cs" />
     <ProjectReference Include="..\LR1TrackEditor.Scene\LR1TrackEditor.Scene.csproj" />
   </ItemGroup>
 </Project>

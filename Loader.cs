@@ -1365,6 +1365,9 @@
             {
                 game.sceneDocument = TrackSceneDocument.Open(rabpath);
                 game.sceneRenderData = game.sceneDocument.RenderData;
+                game.cameraPaths = game.sceneDocument.Scene.Paths
+                    .Where(path => path.Metadata.TryGetValue("Kind", out string kind) && kind == "FlyInCamera")
+                    .Select(path => new CameraPathEntry(path)).ToArray();
                 rab = game.sceneDocument.Header;
                 Utils.WriteLine(
                     "Headless scene: " + game.sceneRenderData.Meshes.Count + " meshes, " +
@@ -1375,6 +1378,7 @@
             catch (Exception ex)
             {
                 game.sceneDocument = null;
+                game.cameraPaths = Array.Empty<CameraPathEntry>();
                 game.sceneRenderData = null;
                 Utils.WriteLine("Headless scene assembly failed; native RAB view remains available: " + ex.Message, ConsoleColor.Red);
                 rab = new RAB(rabpath);

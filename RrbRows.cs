@@ -11,10 +11,10 @@ namespace LR1TrackEditor
         public string Name { get; set; }
         public bool Display { get; set; }
         public Color Color { get; set; }
-        public int FirstActiveNodeIndex { get; set; }
+        public int LoopPointIndex { get; set; }
         public int ActivePointCount { get; set; }
         public int NativeNodeCount { get; set; }
-        public string ActiveStartText => "start " + FirstActiveNodeIndex.ToString(Ci);
+        public string ActiveStartText => "loop " + LoopPointIndex.ToString(Ci);
         public string PointCountText => ActivePointCount.ToString(Ci) + " pts";
         public string NodeCountText => NativeNodeCount.ToString(Ci) + " nodes";
 

@@ -15,19 +15,19 @@
         {
             Dictionary<byte, string> dictionary = new Dictionary<byte, string> {
                 {
-                    0x2a,
+                    PWB.COLOR_RED,
                     "Red"
                 },
                 {
-                    0x2c,
+                    PWB.COLOR_BLUE,
                     "Blue"
                 },
                 {
-                    0x2d,
+                    PWB.COLOR_GREEN,
                     "Green"
                 },
                 {
-                    0x2b,
+                    PWB.COLOR_YELLOW,
                     "Yellow"
                 }
             };
@@ -35,19 +35,19 @@
             Dictionary<string, byte> dictionary2 = new Dictionary<string, byte> {
                 {
                     "Red",
-                    0x2a
+                    PWB.COLOR_RED
                 },
                 {
                     "Blue",
-                    0x2c
+                    PWB.COLOR_BLUE
                 },
                 {
                     "Green",
-                    0x2d
+                    PWB.COLOR_GREEN
                 },
                 {
                     "Yellow",
-                    0x2b
+                    PWB.COLOR_YELLOW
                 }
             };
             colorbyte = dictionary2;
@@ -63,7 +63,7 @@
             colorbyte[brick.Color];
 
         public static string ColorString(this PWB_ColorBrick brick) =>
-            colorstring[brick.Color];
+            colorstring.TryGetValue(brick.Color, out string name) ? name : "Unknown";
 
         public static float DistanceTo(this Plane plane, Vector3 point) =>
             Vector3.Dot(plane.Normal, point) - plane.D;

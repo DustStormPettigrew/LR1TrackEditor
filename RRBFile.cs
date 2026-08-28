@@ -16,8 +16,7 @@
         public RRB rrbfile;
         public List<VertexPTC> points;
         public Color color;
-        public int ActiveNodeStart => Math.Max(0, Math.Min(this.rrbfile.FirstActiveNodeIndex, this.rrbfile.PathPoints.Length));
-        public int DisplayPointCount => this.rrbfile?.PathPoints == null ? 0 : this.rrbfile.PathPoints.Length - this.ActiveNodeStart + 1;
+        public int DisplayPointCount => this.rrbfile?.PathPoints == null ? 0 : this.rrbfile.PathPoints.Length + 1;
         public Vector3 StartPosition => ToVector3(this.rrbfile.StartPosition);
         public Vector3 LoopPosition => ToVector3(this.rrbfile.LoopPosition);
 
@@ -31,22 +30,13 @@
             this.generatePoints();
         }
 
-        public unsafe void generatePoints()
+        public void generatePoints()
         {
             this.points.Clear();
-            Vector3 position = new Vector3(this.rrbfile.StartPosition.X, this.rrbfile.StartPosition.Y, this.rrbfile.StartPosition.Z);
-            this.points.Add(new VertexPTC(position, this.color));
-            int firstActiveNodeIndex = this.ActiveNodeStart;
-            for (int i = firstActiveNodeIndex; i < this.rrbfile.PathPoints.Length; i++)
+            this.points.Add(new VertexPTC(this.StartPosition, this.color));
+            foreach (System.Numerics.Vector3 position in LR1Tools.Adapters.RRBAdapter.GetNodePositions(this.rrbfile))
             {
-                RRB_Node node = this.rrbfile.PathPoints[i];
-                Vector3* vectorPtr1 = &position;
-                vectorPtr1->X += node.DeltaX.AsFloat;
-                Vector3* vectorPtr2 = &position;
-                vectorPtr2->Y += node.DeltaY.AsFloat;
-                Vector3* vectorPtr3 = &position;
-                vectorPtr3->Z += node.DeltaZ.AsFloat;
-                this.points.Add(new VertexPTC(position, this.color));
+                this.points.Add(new VertexPTC(new Vector3(position.X, position.Y, position.Z), this.color));
             }
         }
 
@@ -88,19 +78,22 @@
                 return;
             }
 
+            int loopDisplayIndex = this.rrbfile.LoopPointIndex + 1;
+            bool hasLoopPoint = loopDisplayIndex > 0 && loopDisplayIndex < this.points.Count;
+            Vector3 previousLoopPoint = hasLoopPoint ? this.points[loopDisplayIndex].Position : Vector3.Zero;
             if (displayPointIndex == 0)
             {
                 this.rrbfile.StartPosition.X += delta.X;
                 this.rrbfile.StartPosition.Y += delta.Y;
                 this.rrbfile.StartPosition.Z += delta.Z;
-                if (this.ActiveNodeStart < this.rrbfile.PathPoints.Length)
+                if (this.rrbfile.PathPoints.Length > 0)
                 {
-                    AddNodeDelta(this.rrbfile.PathPoints[this.ActiveNodeStart], -delta);
+                    AddNodeDelta(this.rrbfile.PathPoints[0], -delta);
                 }
             }
             else
             {
-                int nodeIndex = this.ActiveNodeStart + displayPointIndex - 1;
+                int nodeIndex = displayPointIndex - 1;
                 if (nodeIndex < 0 || nodeIndex >= this.rrbfile.PathPoints.Length)
                 {
                     return;
@@ -115,6 +108,9 @@
             }
 
             this.generatePoints();
+            // Use the representable (fixed-point) movement, preserving any existing loop-pose offset.
+            if (hasLoopPoint)
+                this.MoveLoopPosition(this.points[loopDisplayIndex].Position - previousLoopPoint);
         }
 
         private void MoveLoopPosition(Vector3 delta)

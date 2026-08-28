@@ -78,6 +78,7 @@ namespace LR1TrackEditor.Scene
         private void AssembleTrack(RAB_Track track, string rabPath)
         {
             ProcessWdb("TrackScene", rabPath, track.TrackScene, optional: false, collision: false);
+            ProcessFlyInCamera(track, rabPath);
             if (m_options.IncludeBackgroundScenes)
             {
                 ProcessWdb("BackgroundScene", rabPath, track.BackgroundScene, optional: true, collision: false);
@@ -118,6 +119,55 @@ namespace LR1TrackEditor.Scene
             ResolvedAsset resolved = ResolveAndLoad(role, sourcePath, reference, optional, true, "WDB");
             if (resolved?.Value is not WDB wdb) return;
             ProcessResolvedWdb(role, resolved.Path, wdb, collision);
+        }
+
+        private void ProcessFlyInCamera(RAB_Track track, string rabPath)
+        {
+            string resolvedPath = string.Empty;
+            string detail = "No fly-in camera is named by the RAB.";
+            bool projected = false;
+            if (string.IsNullOrWhiteSpace(track.CameraRigBasename))
+            {
+                ObserveSkipped("CameraRigBasename", rabPath, track.CameraRigBasename, true, detail);
+                return;
+            }
+            try
+            {
+                TrackAssetRecord mainScene = m_assets.LastOrDefault(asset => asset.Role == "TrackScene" && asset.Status == TrackAssetStatus.Resolved);
+                if (mainScene == null) throw new InvalidDataException("The main WDB is unavailable for camera lookup.");
+                resolvedPath = mainScene.ResolvedPath;
+                WDB wdb = (WDB)m_nativeAssets[mainScene.ResolvedPath].Inspection.Document;
+                WDB_Camera camera = wdb.Cameras.FirstOrDefault(entry => string.Equals(entry.Key, track.CameraRigBasename, StringComparison.OrdinalIgnoreCase)).Value;
+                if (camera?.Model == null) throw new InvalidDataException("The named WDB camera has no animated rig.");
+                int modelIndex = camera.Model.AnimatedModelId;
+                if (modelIndex < 0 || modelIndex >= wdb.AnimatedModels.Count)
+                    throw new InvalidDataException("The camera's animated model index is out of range.");
+                WDB_AnimatedModel model = wdb.AnimatedModels.Values.ElementAt(modelIndex);
+                if (model.ModelRef == null) throw new InvalidDataException("The camera model has no ADB/SDB references.");
+                ResolvedAsset adb = ResolveAndLoad("Camera.ADB", mainScene.ResolvedPath,
+                    GetArrayValue(wdb.ADBs, model.ModelRef.IndexADB), true, true, "ADB");
+                ResolvedAsset sdb = ResolveAndLoad("Camera.SDB", mainScene.ResolvedPath,
+                    GetArrayValue(wdb.SDBs, model.ModelRef.IndexSDB), true, true, "SDB");
+                if (adb?.Value is not ADB animation || sdb?.Value is not SDB skeleton)
+                    throw new InvalidDataException("The camera ADB or SDB could not be resolved.");
+                TrackPath path = FlyInCameraPathAdapter.ToPath(camera, model, animation, skeleton, track.CameraRigBasename);
+                path.SourcePath = mainScene.ResolvedPath;
+                path.Metadata["AnimationSourcePath"] = adb.Path;
+                path.Metadata["SkeletonSourcePath"] = sdb.Path;
+                m_scene.Paths.Add(path);
+                projected = true;
+                detail = "Read-only fly-in camera path projected from WDB, ADB part zero and SDB.";
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is NotSupportedException || ex is OverflowException)
+            {
+                detail = "Camera path unavailable: " + ex.Message;
+            }
+            Observe(new TrackAssetRecord
+            {
+                Role = "CameraRigBasename", SourcePath = rabPath, Reference = track.CameraRigBasename,
+                Format = "WDB", Optional = true, ResolvedPath = resolvedPath, Projected = projected,
+                Status = projected ? TrackAssetStatus.Resolved : TrackAssetStatus.Skipped, Detail = detail
+            });
         }
 
         private void ProcessResolvedWdb(string role, string resolvedPath, WDB wdb, bool collision)
@@ -369,7 +419,6 @@ namespace LR1TrackEditor.Scene
             SkipReference("VoiceBank", sourcePath, track.VoiceBank, true, "Voice assets are outside the track scene layer.");
             SkipReference("SoundListFile", sourcePath, track.SoundListFile, true, "Sound assets are outside the track scene layer.");
             SkipReference("TrackMaterial", sourcePath, track.TrackMaterial, true, "TMB physics surfaces are not render geometry.");
-            SkipReference("CameraRigBasename", sourcePath, track.CameraRigBasename, true, "Camera rigs remain a read-only runtime reference.");
             SkipReference("TrackGameplayRef", sourcePath, track.TrackGameplayRef, true, "TGB gameplay targets have no LR1Tools scene adapter.");
             ProcessArrayItem("PowerupFiles[1]", sourcePath, track.PowerupFiles, 1, true,
                 value => SkipReference("PowerupFiles[1]", sourcePath, value, true, "Powerup MAB is retained as a runtime reference; WDB-owned MABs are projected."));
