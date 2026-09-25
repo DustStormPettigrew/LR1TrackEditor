@@ -2488,6 +2488,7 @@ using LR1Tools.Scene.Assembly;
             this.sceneDocument = null;
             this.cameraPaths = Array.Empty<CameraPathEntry>();
             this.form?.refreshCameraPaths();
+            this.form?.refreshAssets();
             this.sceneRenderData = null;
             this.pwb = null;
             this.wdb = null;

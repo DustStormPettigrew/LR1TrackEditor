@@ -43,6 +43,8 @@ Replace the current category selector with a list derived from the dirty-file st
 
 ### 3. Native asset and issue browser
 
+Implementation status: Source implementation completed 2026-09-25. The focused seven-check asset audit passes on a representative retail track plus disposable missing, skipped, malformed, and invalid-link fixtures. Manual search, detail-pane, and viewport-selection GUI acceptance remain pending.
+
 Project `TrackSceneDocument.Assets` into a searchable browser grouped by resolved, missing, failed, and intentionally skipped references. Show the referring RAB field or source file, resolved path or searched locations, optionality, projection status, and the reason. Add native-output checks for parse/write safety and cross-file relationships that can be established from source-backed data. Give issues stable codes and, where an object exists, a viewport selection target. Keep Blender Track Doctor findings distinguishable from native-output findings.
 
 **Acceptance:** A missing required reference, an absent optional reference, an intentionally skipped reference, and a malformed file display as distinct cases. Selecting a linked issue focuses the relevant object or file. A clean representative track has no false blocking issue.

@@ -32,6 +32,27 @@ namespace LR1TrackEditor.Scene.Tests
                     return 1;
                 }
             }
+            if (args.Length > 0 && string.Equals(args[0], "--assets-only", StringComparison.OrdinalIgnoreCase))
+            {
+                string assetRab = args.Length > 1 ? Path.GetFullPath(args[1]) : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
+                string assetTemp = Path.Combine(Path.GetTempPath(), "lr1-track-assets-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(assetTemp);
+                try
+                {
+                    TestAssetAudit(TrackSceneDocument.Open(assetRab), assetTemp);
+                    Console.WriteLine("PASS " + s_passed + " asset and issue checks");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FAIL after " + s_passed + " checks: " + ex);
+                    return 1;
+                }
+                finally
+                {
+                    Directory.Delete(assetTemp, true);
+                }
+            }
             string rabPath = args.Length > 0
                 ? Path.GetFullPath(args[0])
                 : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
@@ -48,6 +69,7 @@ namespace LR1TrackEditor.Scene.Tests
                 TrackSceneDocument document = TrackSceneDocument.Open(rabPath);
                 TestAssemblyBoundary();
                 TestAssembly(document);
+                TestAssetAudit(document, tempRoot);
                 TestGeometry(document);
                 CollisionDisplayChecks.Run(rabPath, args.Length > 1 ? Path.GetFullPath(args[1]) : null, Assert);
                 TestGameplayInteractionProjection(document);
@@ -94,6 +116,64 @@ namespace LR1TrackEditor.Scene.Tests
             Assert(document.Assets.Any(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "WDB"), "WDB references resolved");
             Assert(document.Assets.Any(asset => asset.Status == TrackAssetStatus.Skipped), "non-scene references classified as skipped");
             Assert(document.Assets.All(asset => asset.Status != TrackAssetStatus.Failed), "representative scene has no failed asset parses");
+        }
+
+        private static void TestAssetAudit(TrackSceneDocument document, string tempRoot)
+        {
+            TrackAssetAuditResult retail = TrackAssetAudit.Analyze(document.Assets, document.Scene);
+            Assert(!retail.HasBlockingIssues,
+                "representative retail track has no false blocking native asset issue");
+            Assert(retail.Issues.Any(issue => issue.Source == TrackIssueSource.NativeOutput && issue.Code == "NATIVE.ASSET.SKIPPED"),
+                "intentionally skipped references remain distinct native-output findings");
+
+            var missingRequired = new TrackAssetRecord
+            {
+                Role = "RequiredFixture", SourcePath = document.SourcePath, Reference = "missing-required.CPB",
+                Format = "CPB", Status = TrackAssetStatus.Missing, Optional = false, Detail = "No candidate file resolved."
+            };
+            var missingOptional = new TrackAssetRecord
+            {
+                Role = "OptionalFixture", SourcePath = document.SourcePath, Reference = "missing-optional.SKB",
+                Format = "SKB", Status = TrackAssetStatus.Missing, Optional = true, Detail = "No candidate file resolved."
+            };
+            var skipped = new TrackAssetRecord
+            {
+                Role = "SkippedFixture", SourcePath = document.SourcePath, Reference = "unused.TXT",
+                Status = TrackAssetStatus.Skipped, Optional = true, Detail = "Outside the native scene layer."
+            };
+            TrackAssetAuditResult classified = TrackAssetAudit.Analyze(new[] { missingRequired, missingOptional, skipped }, new TrackScene());
+            Assert(classified.Issues.Any(issue => issue.Code == "NATIVE.ASSET.MISSING_REQUIRED" && issue.Severity == TrackIssueSeverity.Error),
+                "missing required reference has a stable blocking code");
+            Assert(classified.Issues.Any(issue => issue.Code == "NATIVE.ASSET.MISSING_OPTIONAL" && issue.Severity == TrackIssueSeverity.Information),
+                "absent optional reference remains non-blocking and distinct");
+            Assert(classified.Issues.Any(issue => issue.Code == "NATIVE.ASSET.SKIPPED"),
+                "intentionally skipped reference remains distinct from missing files");
+
+            string malformedPath = Path.Combine(tempRoot, "malformed.CPB");
+            File.WriteAllBytes(malformedPath, new byte[] { 0xff, 0x00, 0x13 });
+            var malformed = new TrackAssetRecord
+            {
+                Role = "MalformedFixture", SourcePath = document.SourcePath, Reference = "malformed.CPB",
+                Format = "CPB", ResolvedPath = malformedPath, Status = TrackAssetStatus.Resolved, Optional = false
+            };
+            TrackAssetAuditResult malformedAudit = TrackAssetAudit.Analyze(new[] { malformed }, new TrackScene());
+            Assert(malformedAudit.Issues.Any(issue => issue.Code == "NATIVE.OUTPUT.PARSE_FAILED"),
+                "malformed resolved file reports a native parse-safety issue");
+
+            TrackAssetRecord cpbAsset = document.Assets.First(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "CPB");
+            string cpbPath = Path.Combine(tempRoot, "bad-links.CPB");
+            var cpb = new CPB(cpbAsset.ResolvedPath);
+            cpb.Checkpoints[0].NextLinks.NextPrimary = cpb.Checkpoints.Length + 20;
+            cpb.Save(cpbPath);
+            var badLinks = new TrackAssetRecord
+            {
+                Role = cpbAsset.Role, SourcePath = document.SourcePath, Reference = Path.GetFileName(cpbPath),
+                Format = "CPB", ResolvedPath = cpbPath, Status = TrackAssetStatus.Resolved, Optional = false, Projected = true
+            };
+            TrackAssetAuditResult linkAudit = TrackAssetAudit.Analyze(new[] { badLinks }, new TrackScene());
+            TrackAssetIssue linkIssue = linkAudit.Issues.Single(issue => issue.Code == "NATIVE.CPB.LINK_OUT_OF_RANGE");
+            Assert(linkIssue.TargetCheckpointIndex == 0 && linkIssue.HasViewportTarget,
+                "invalid checkpoint relationship has a stable code and selectable checkpoint target");
         }
 
         private static void TestGeometry(TrackSceneDocument document)
