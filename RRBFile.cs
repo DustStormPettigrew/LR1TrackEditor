@@ -9,6 +9,49 @@
 
     public class RRBFile
     {
+        public sealed class PositionState
+        {
+            public Vector3 Start { get; init; }
+            public Vector3 Loop { get; init; }
+            public short[] DeltaX { get; init; }
+            public short[] DeltaY { get; init; }
+            public sbyte[] DeltaZ { get; init; }
+
+            public bool SameAs(PositionState other) => other != null &&
+                Start == other.Start && Loop == other.Loop &&
+                DeltaX.AsSpan().SequenceEqual(other.DeltaX) &&
+                DeltaY.AsSpan().SequenceEqual(other.DeltaY) &&
+                DeltaZ.AsSpan().SequenceEqual(other.DeltaZ);
+        }
+
+        public PositionState CapturePositionState() => new PositionState
+        {
+            Start = StartPosition,
+            Loop = LoopPosition,
+            DeltaX = Array.ConvertAll(rrbfile.PathPoints, node => node.DeltaX.Value),
+            DeltaY = Array.ConvertAll(rrbfile.PathPoints, node => node.DeltaY.Value),
+            DeltaZ = Array.ConvertAll(rrbfile.PathPoints, node => node.DeltaZ.Value)
+        };
+
+        public void RestorePositionState(PositionState state)
+        {
+            if (state == null || state.DeltaX.Length != rrbfile.PathPoints.Length)
+                throw new InvalidOperationException("RRB position snapshot does not match this route.");
+            rrbfile.StartPosition.X = state.Start.X;
+            rrbfile.StartPosition.Y = state.Start.Y;
+            rrbfile.StartPosition.Z = state.Start.Z;
+            rrbfile.LoopPosition.X = state.Loop.X;
+            rrbfile.LoopPosition.Y = state.Loop.Y;
+            rrbfile.LoopPosition.Z = state.Loop.Z;
+            for (int index = 0; index < rrbfile.PathPoints.Length; index++)
+            {
+                rrbfile.PathPoints[index].DeltaX.Value = state.DeltaX[index];
+                rrbfile.PathPoints[index].DeltaY.Value = state.DeltaY[index];
+                rrbfile.PathPoints[index].DeltaZ.Value = state.DeltaZ[index];
+            }
+            generatePoints();
+        }
+
         public const int SecondaryPosePointIndex = -2;
 
         public string filepath;
@@ -34,9 +77,14 @@
         {
             this.points.Clear();
             this.points.Add(new VertexPTC(this.StartPosition, this.color));
-            foreach (System.Numerics.Vector3 position in LR1Tools.Adapters.RRBAdapter.GetNodePositions(this.rrbfile))
+            Microsoft.Xna.Framework.Vector3 position = this.StartPosition;
+            foreach (RRB_Node node in this.rrbfile?.PathPoints ?? Array.Empty<RRB_Node>())
             {
-                this.points.Add(new VertexPTC(new Vector3(position.X, position.Y, position.Z), this.color));
+                position += new Vector3(
+                    node.DeltaX?.AsFloat ?? 0f,
+                    node.DeltaY?.AsFloat ?? 0f,
+                    node.DeltaZ?.AsFloat ?? 0f);
+                this.points.Add(new VertexPTC(position, this.color));
             }
         }
 

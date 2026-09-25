@@ -5,11 +5,12 @@
     <RootNamespace>LR1TrackEditor.Scene</RootNamespace>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <RestorePackagesPath>C:\Users\Dust Storm\.nuget\packages</RestorePackagesPath>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\LibLR1\LibLR1.csproj" />
-    <ProjectReference Include="..\..\LR1Tools\LR1Tools.csproj" />
+    <ProjectReference Include="..\..\LR1Tools\Scene.Contracts\LR1Tools.Scene.Contracts.csproj" />
   </ItemGroup>
 </Project>

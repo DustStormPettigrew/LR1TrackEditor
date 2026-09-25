@@ -8,6 +8,8 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LibLR1;
 using LibLR1.Utils;
+using LR1TrackEditor.Scene;
+using LR1Tools.Scene.Contracts;
 using Microsoft.Xna.Framework;
 using System;
 using System.Collections.Generic;
@@ -50,7 +52,11 @@ namespace LR1TrackEditor
         private bool m_forceClose;
         private bool m_refreshingSelectionFields;
         private bool m_updatingDisplayGroupChecks;
-        private readonly List<string> m_edits = new List<string>();
+        private bool m_updatingGameplayFields;
+        private readonly object m_editLock = new object();
+        private readonly TrackEditHistory m_editHistory = new TrackEditHistory();
+        private readonly Dictionary<object, string> m_assetKeys = new Dictionary<object, string>(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, (string Format, string Path)> m_editAssets = new Dictionary<string, (string, string)>();
 
         // SKB gradient colors (stored as Avalonia Color for display)
         private Avalonia.Media.Color m_color1 = Avalonia.Media.Color.FromRgb(100, 100, 100);
@@ -61,12 +67,17 @@ namespace LR1TrackEditor
         public EditorWindow()
         {
             InitializeComponent();
+            AddHandler(InputElement.KeyDownEvent, EditorWindow_KeyDown, RoutingStrategies.Tunnel);
 
             (int w, int h) = Settings.Default.GetWindowSize();
             Width = w;
             Height = h;
 
-            Opened += (_, _) => m_ready.Set();
+            Opened += (_, _) =>
+            {
+                m_containsFocus = true;
+                m_ready.Set();
+            };
             Activated += (_, _) => m_containsFocus = true;
             Deactivated += (_, _) =>
             {
@@ -201,10 +212,12 @@ namespace LR1TrackEditor
         public bool IsAnimatedObjectsChecked { get; private set; } = false;
         public bool IsCollisionChecked { get; private set; } = false;
         public bool IsCheckpointMeshesChecked { get; private set; } = true;
+        public bool IsTriggerVolumesChecked { get; private set; } = true;
         public bool IsStartPositionsChecked { get; private set; } = true;
         public bool IsCheckpointsChecked { get; private set; } = true;
         public bool IsHazardsChecked { get; private set; } = true;
         public bool IsEmittersChecked { get; private set; } = true;
+        private (bool Collision, bool Checkpoints, bool Triggers)? m_hiddenBoundingVolumeSelection;
 
         private void UpdateViewMenuChecks()
         {
@@ -219,6 +232,7 @@ namespace LR1TrackEditor
                 IsAnimatedObjectsChecked = m_game.doDrawAnimObj;
                 IsCollisionChecked = m_game.doDrawCollision;
                 IsCheckpointMeshesChecked = m_game.doDrawCheckpointCollision;
+                IsTriggerVolumesChecked = m_game.doDrawTriggerCollision;
                 IsStartPositionsChecked = m_game.doDrawSPB;
                 IsCheckpointsChecked = m_game.doDrawCPB;
                 IsHazardsChecked = m_game.doDrawHZB;
@@ -249,11 +263,19 @@ namespace LR1TrackEditor
                 m_updatingDisplayGroupChecks = true;
                 try
                 {
+                    GeneralTexturesCheckBox.IsChecked = IsTexturesChecked;
+                    GeneralVertexColorsCheckBox.IsChecked = IsVertexColorsChecked;
+                    GeneralSkyboxesCheckBox.IsChecked = IsSkyboxChecked;
                     GeneralAIPathsCheckBox.IsChecked = IsAIPathsChecked;
                     GeneralEmittersCheckBox.IsChecked = IsEmittersChecked;
-                    GeneralCollisionCheckBox.IsChecked = IsCollisionChecked;
-                    GeneralCheckpointMeshesCheckBox.IsChecked = IsCheckpointMeshesChecked;
+                    CollisionVolumesCheckBox.IsChecked = IsCollisionChecked;
+                    CheckpointVolumesCheckBox.IsChecked = IsCheckpointMeshesChecked;
+                    TriggerVolumesCheckBox.IsChecked = IsTriggerVolumesChecked;
+                    GeneralBoundingVolumesCheckBox.IsChecked = GetBoundingVolumesState();
                     GeneralPowerupBricksCheckBox.IsChecked = IsPowerupsChecked;
+                    GeneralFoVTextBox.Text = Settings.Default.FoV.ToString(Ci);
+                    GeneralRenderDistanceTextBox.Text = Settings.Default.RenderDistance.ToString(Ci);
+                    GeneralShowConsoleCheckBox.IsChecked = Settings.Default.ShowConsole;
                 }
                 finally
                 {
@@ -325,24 +347,138 @@ namespace LR1TrackEditor
             IsVertexColorsChecked = value;
         }
 
-        public void MarkPwbEdited()
-        {
-            MarkEdited("PWB");
-        }
-
-        public void MarkEdited(string format)
-        {
-            if (!string.IsNullOrWhiteSpace(format) && !m_edits.Contains(format))
-                m_edits.Add(format);
-        }
-
         public void ClearEdits(string format = null)
         {
-            if (format == null)
-                m_edits.Clear();
-            else
-                m_edits.Remove(format);
+            lock (m_editLock)
+            {
+                if (format == null)
+                {
+                    // A full reload replaces native document instances. Commands against
+                    // the old instances cannot safely be replayed into the new scene.
+                    m_editHistory.Reset();
+                    m_assetKeys.Clear();
+                    m_editAssets.Clear();
+                    ClearSaveSources();
+                }
+                else
+                {
+                    string[] keys = m_editAssets
+                        .Where(item => string.Equals(item.Value.Format, format, StringComparison.OrdinalIgnoreCase))
+                        .Select(item => item.Key)
+                        .ToArray();
+                    m_editHistory.ForgetAssetKeys(keys);
+                    ForgetSaveSources(keys);
+                    foreach (string key in keys) m_editAssets.Remove(key);
+                    object[] assets = m_assetKeys.Where(item => keys.Contains(item.Value)).Select(item => item.Key).ToArray();
+                    foreach (object asset in assets) m_assetKeys.Remove(asset);
+                }
+            }
+            UpdateHistoryMenu();
         }
+
+        public void RecordAppliedEdit(string format, object asset, string path, string description, Action redo, Action undo)
+        {
+            if (asset == null || redo == null || undo == null) return;
+            RecordAppliedMultiEdit(new[] { (format, asset, path) }, description, redo, undo);
+        }
+
+        private void RecordAppliedMultiEdit(
+            IEnumerable<(string Format, object Asset, string Path)> assets,
+            string description, Action redo, Action undo)
+        {
+            List<(string Format, object Asset, string Path)> assetList = assets
+                .Where(item => item.Asset != null).ToList();
+            lock (m_editLock)
+            {
+                List<string> keys = new List<string>();
+                foreach ((string format, object asset, string path) in assetList)
+                {
+                    if (!m_assetKeys.TryGetValue(asset, out string key))
+                    {
+                        key = Guid.NewGuid().ToString("N");
+                        m_assetKeys.Add(asset, key);
+                    }
+                    m_editAssets[key] = (format, path ?? string.Empty);
+                    RememberSaveSource(key, path);
+                    keys.Add(key);
+                }
+                if (keys.Count == 0) return;
+                m_editHistory.RecordApplied(new DelegateTrackEditCommand(description,
+                    () => { redo(); foreach (string format in assetList.Select(item => item.Format).Distinct()) RefreshAfterEdit(format); },
+                    () => { undo(); foreach (string format in assetList.Select(item => item.Format).Distinct()) RefreshAfterEdit(format); },
+                    keys));
+            }
+            UpdateHistoryMenu();
+        }
+
+        private void RefreshAfterEdit(string format)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (format == "PWB") refreshPWB(false);
+                else if (format == "RRB") RefreshSelectedRrbNode();
+                else if (format == "WDB") refreshWDB();
+                else if (format == "SKB") { UpdateSkyboxMesh(); refreshSKB(); }
+                else if (format == "HZB" || format == "TRB") refreshTRB();
+            });
+        }
+
+        private string[] GetDirtyFileLabels()
+        {
+            lock (m_editLock)
+                return m_editHistory.GetDirtyAssetKeys()
+                    .Where(m_editAssets.ContainsKey)
+                    .Select(key => string.IsNullOrWhiteSpace(m_editAssets[key].Path)
+                        ? m_editAssets[key].Format + " (unsaved)"
+                        : Path.GetFileName(m_editAssets[key].Path))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+        }
+
+        private void MarkAssetSaved(object asset, string path)
+        {
+            if (asset == null) return;
+            lock (m_editLock)
+            {
+                if (!m_assetKeys.TryGetValue(asset, out string key)) return;
+                (string format, _) = m_editAssets[key];
+                m_editAssets[key] = (format, path ?? string.Empty);
+                RememberSavedSource(key, path);
+                m_editHistory.MarkAssetSaved(key);
+            }
+            UpdateHistoryMenu();
+        }
+
+        private void UpdateHistoryMenu()
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                lock (m_editLock)
+                {
+                    MenuUndo.IsEnabled = m_editHistory.CanUndo;
+                    MenuRedo.IsEnabled = m_editHistory.CanRedo;
+                }
+                string[] dirty = GetDirtyFileLabels();
+                DirtyFilesLabel.Text = dirty.Length == 0 ? "" : "Unsaved: " + string.Join(", ", dirty);
+            });
+        }
+
+        private void UndoEdit()
+        {
+            lock (m_editLock) m_editHistory.Undo();
+            UpdateHistoryMenu();
+        }
+
+        private void RedoEdit()
+        {
+            lock (m_editLock) m_editHistory.Redo();
+            UpdateHistoryMenu();
+        }
+
+        public void UndoFromViewer() => Dispatcher.UIThread.Post(UndoEdit);
+
+        public void RedoFromViewer() => Dispatcher.UIThread.Post(RedoEdit);
 
         private async Task<bool> TryNativeSaveAsync(Action save)
         {
@@ -542,7 +678,7 @@ namespace LR1TrackEditor
                     entry.Index == index && string.Equals(entry.Source, source, StringComparison.OrdinalIgnoreCase));
                 if (selected == null)
                     return;
-                MainTabControl.SelectedIndex = 5;
+                MainTabControl.SelectedItem = TriggersTabItem;
                 TriggerListBox.SelectedItem = selected;
             });
         }
@@ -558,13 +694,13 @@ namespace LR1TrackEditor
                     string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
                 if (animated != null)
                 {
-                    MainTabControl.SelectedIndex = 7;
+                    MainTabControl.SelectedItem = AnimatedObjectsTabItem;
                     AnimatedObjectListBox.SelectedItem = (AnimatedObjectListBox.ItemsSource as IEnumerable<AnimatedObjectEntry>)?.FirstOrDefault(entry =>
                         string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
                     return;
                 }
 
-                MainTabControl.SelectedIndex = 6;
+                MainTabControl.SelectedItem = StaticObjectsTabItem;
                 StaticObjectListBox.SelectedItem = (StaticObjectListBox.ItemsSource as IEnumerable<SceneObjectEntry>)?.FirstOrDefault(entry =>
                     string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
             });
@@ -577,16 +713,208 @@ namespace LR1TrackEditor
                 if (m_game == null) return;
                 TriggerEnvironmentCheckBox.IsChecked = m_game.doDrawEnvironmentTRB;
                 TriggerMainCheckBox.IsChecked = m_game.doDrawMainTRB;
+				TargetPointsCheckBox.IsChecked = m_game.doDrawTargetPoints;
                 TriggerEnvironmentCheckBox.IsEnabled = m_game.environmentTriggerFile != null;
                 TriggerMainCheckBox.IsEnabled = m_game.mainTriggerFile != null;
+				TargetPointsCheckBox.IsEnabled = m_game.targetPointFile != null;
                 TriggerEnvironmentStatusLabel.Text = m_game.environmentTriggerFile != null
                     ? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentEnvironmentTriggerPath) ? "<unknown>" : Path.GetFileName(m_game.currentEnvironmentTriggerPath))
                     : "No environment trigger loaded.";
                 TriggerMainStatusLabel.Text = m_game.mainTriggerFile != null
                     ? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentMainTriggerPath) ? "<unknown>" : Path.GetFileName(m_game.currentMainTriggerPath))
                     : "No main trigger loaded.";
+				TargetPointsStatusLabel.Text = m_game.targetPointFile != null
+					? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentTargetPointPath) ? "<unknown>" : Path.GetFileName(m_game.currentTargetPointPath))
+					: "No target-point list loaded.";
                 TriggerListBox.ItemsSource = BuildTriggerEntries();
+				string selectedInteractionId = (GameplayInteractionListBox.SelectedItem as GameplayInteractionEntry)?.Binding?.Interaction?.Id;
+				List<GameplayInteractionEntry> gameplayInteractions = GameplayInteractionBinding.Bind(
+					m_game.sceneDocument?.Scene,
+					m_game.hzb,
+					m_game.environmentTriggerFile,
+					m_game.mainTriggerFile)
+					.Select(binding => new GameplayInteractionEntry { Binding = binding })
+					.ToList();
+				GameplayInteractionListBox.ItemsSource = gameplayInteractions;
+				GameplayInteractionEntry selectedInteraction = gameplayInteractions.FirstOrDefault(item =>
+					string.Equals(item.Binding.Interaction.Id, selectedInteractionId, StringComparison.OrdinalIgnoreCase));
+				if (selectedInteraction != null) GameplayInteractionListBox.SelectedItem = selectedInteraction;
+				else if (gameplayInteractions.Count > 0) GameplayInteractionListBox.SelectedIndex = 0;
+				else
+				{
+					GameplayDetailsPanel.IsVisible = false;
+					m_game.selectedGameplayInteraction = null;
+				}
+				List<ProjectileInteractionEntry> interactions = m_game.sceneDocument?.Scene?.ProjectileInteractions
+					.Select(item => new ProjectileInteractionEntry { Interaction = item }).ToList() ?? new List<ProjectileInteractionEntry>();
+				InteractiveListBox.ItemsSource = interactions;
+				InteractiveStatusLabel.Text = gameplayInteractions.Count.ToString(Ci) + " gameplay interaction(s) and "
+					+ interactions.Count.ToString(Ci) + " projectile-enabled surface(s) resolved.";
             });
+        }
+
+        private void GameplayInteraction_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            GameplayInteractionEntry selected = GameplayInteractionListBox.SelectedItem as GameplayInteractionEntry;
+            m_game.selectedGameplayInteraction = selected?.Binding;
+            PopulateGameplayFields(selected);
+        }
+
+        private void PopulateGameplayFields(GameplayInteractionEntry entry)
+        {
+            m_updatingGameplayFields = true;
+            try
+            {
+                GameplayDetailsPanel.IsVisible = entry != null;
+                if (entry == null) return;
+                GameplayInteractionBinding binding = entry.Binding;
+                TrackShortcutInteraction interaction = binding.Interaction;
+                HZB_SpinningHazard spinning = binding.Hazard?.SpinningData;
+
+                GameplayTitleLabel.Text = entry.Kind;
+                GameplayEffectLabel.Text = "Effect: " + entry.EffectText;
+                GameplaySourceLabel.Text = "Native source: " + entry.SourceText + " in " + Path.GetFileName(interaction.SourcePath)
+                    + "\nTrigger: " + entry.TriggerText;
+                GameplayReadOnlyLabel.Text = binding.ReadOnlyReason;
+                GameplayReadOnlyLabel.IsVisible = !string.IsNullOrWhiteSpace(binding.ReadOnlyReason);
+                GameplayHazardFieldsPanel.IsVisible = binding.CanEditHazard;
+                GameplayEventTextBox.Text = binding.ActivationEventId.ToString(Ci);
+                GameplayModelTextBox.Text = binding.IsLightning ? spinning?.Model ?? string.Empty
+                    : binding.IsMagnet ? binding.Hazard?.FlyingModel ?? string.Empty : string.Empty;
+
+                GameplayFixedPositionCheckBox.IsVisible = binding.IsLightning;
+                GameplayFixedPositionCheckBox.IsChecked = spinning?.HasPosition == true;
+                GameplayPositionPanel.IsVisible = binding.IsLightning && spinning?.HasPosition == true;
+                GameplayPositionXTextBox.Text = (spinning?.Position?.X ?? 0f).ToString("R", Ci);
+                GameplayPositionYTextBox.Text = (spinning?.Position?.Y ?? 0f).ToString("R", Ci);
+                GameplayPositionZTextBox.Text = (spinning?.Position?.Z ?? 0f).ToString("R", Ci);
+
+                GameplayLightningPanel.IsVisible = binding.IsLightning && binding.CanEditHazard;
+                GameplayDurationTextBox.Text = (spinning?.Duration ?? 0).ToString(Ci);
+                GameplaySweepTextBox.Text = (spinning?.Rotation?.X ?? 0f).ToString("R", Ci);
+                GameplayVerticalRangeTextBox.Text = (spinning?.Rotation?.Y ?? 0f).ToString("R", Ci);
+                GameplayVerticalBaseTextBox.Text = (spinning?.Rotation?.Z ?? 0f).ToString("R", Ci);
+
+                GameplayMagnetPanel.IsVisible = binding.IsMagnet && binding.CanEditHazard;
+                GameplayPullTextBox.Text = (binding.Hazard?.FlyingParam1 ?? 0f).ToString("R", Ci);
+                GameplayFrameLowTextBox.Text = (binding.Hazard?.FlyingParam2 ?? 0f).ToString("R", Ci);
+                GameplayFrameHighTextBox.Text = (binding.Hazard?.FlyingParam3 ?? 0f).ToString("R", Ci);
+
+                GameplayTriggerPanel.IsVisible = binding.CanEditTrigger;
+                GameplayTriggerLabel.Text = entry.TriggerText;
+                GameplayTriggerXTextBox.Text = (binding.Trigger?.Position?.X ?? 0f).ToString("R", Ci);
+                GameplayTriggerYTextBox.Text = (binding.Trigger?.Position?.Y ?? 0f).ToString("R", Ci);
+                GameplayTriggerZTextBox.Text = (binding.Trigger?.Position?.Z ?? 0f).ToString("R", Ci);
+                GameplayTriggerRadiusTextBox.Text = (binding.Trigger?.Radius ?? 0f).ToString("R", Ci);
+
+                GameplayLinksLabel.Text = entry.RelationshipText;
+                GameplayAudioLabel.Text = "Audio: " + entry.AudioText;
+                GameplayOwnershipLabel.Text = "Source evidence: "
+                    + (interaction.Metadata.TryGetValue("DefinitionSource", out string source) ? source : "native track data")
+                    + "; audio ownership: "
+                    + (interaction.Metadata.TryGetValue("AudioOwnership", out string audioOwner) ? audioOwner : "not resolved");
+                GameplayGoToTriggerButton.IsEnabled = binding.Trigger != null;
+                GameplayGoToObjectButton.IsEnabled = !string.IsNullOrWhiteSpace(entry.FirstLinkedObjectId);
+                GameplaySaveHazardButton.IsEnabled = binding.CanEditHazard && !string.IsNullOrWhiteSpace(m_game.currentHZBfile);
+                GameplaySaveTriggerButton.IsEnabled = binding.CanEditTrigger && !string.IsNullOrWhiteSpace(
+                    string.Equals(binding.TriggerSource, "MAIN", StringComparison.OrdinalIgnoreCase)
+                        ? m_game.currentMainTriggerPath : m_game.currentEnvironmentTriggerPath);
+            }
+            finally
+            {
+                m_updatingGameplayFields = false;
+            }
+        }
+
+        private void GameplayField_Changed(object sender, RoutedEventArgs e)
+        {
+            if (m_updatingGameplayFields || GameplayInteractionListBox.SelectedItem is not GameplayInteractionEntry entry) return;
+            GameplayInteractionBinding binding = entry.Binding;
+            HazardEditState beforeHazard = HazardEditState.Capture(binding);
+            TriggerEditState beforeTrigger = TriggerEditState.Capture(binding);
+
+            if (binding.CanEditHazard)
+            {
+                if (int.TryParse(GameplayEventTextBox.Text, NumberStyles.Integer, Ci, out int eventId))
+                {
+                    binding.SetActivationEventId(eventId);
+                }
+
+                if (binding.IsLightning && binding.Hazard?.SpinningData != null)
+                {
+                    HZB_SpinningHazard spinning = binding.Hazard.SpinningData;
+                    spinning.Model = string.IsNullOrWhiteSpace(GameplayModelTextBox.Text) ? null : GameplayModelTextBox.Text.Trim();
+                    spinning.HasPosition = GameplayFixedPositionCheckBox.IsChecked == true;
+                    spinning.Position ??= new LRVector3();
+                    spinning.Rotation ??= new LRVector3();
+                    if (TryFloat(GameplayPositionXTextBox.Text, out float x)) spinning.Position.X = x;
+                    if (TryFloat(GameplayPositionYTextBox.Text, out float y)) spinning.Position.Y = y;
+                    if (TryFloat(GameplayPositionZTextBox.Text, out float z)) spinning.Position.Z = z;
+                    if (int.TryParse(GameplayDurationTextBox.Text, NumberStyles.Integer, Ci, out int duration) && duration > 0) spinning.Duration = duration;
+                    if (TryFloat(GameplaySweepTextBox.Text, out float sweep)) spinning.Rotation.X = sweep;
+                    if (TryFloat(GameplayVerticalRangeTextBox.Text, out float verticalRange)) spinning.Rotation.Y = verticalRange;
+                    if (TryFloat(GameplayVerticalBaseTextBox.Text, out float verticalBase)) spinning.Rotation.Z = verticalBase;
+                    GameplayPositionPanel.IsVisible = spinning.HasPosition;
+                }
+                else if (binding.IsMagnet && binding.Hazard != null)
+                {
+                    binding.Hazard.FlyingModel = string.IsNullOrWhiteSpace(GameplayModelTextBox.Text) ? string.Empty : GameplayModelTextBox.Text.Trim();
+                    if (TryFloat(GameplayPullTextBox.Text, out float pull)) binding.Hazard.FlyingParam1 = pull;
+                    if (TryFloat(GameplayFrameLowTextBox.Text, out float frameLow)) binding.Hazard.FlyingParam2 = frameLow;
+                    if (TryFloat(GameplayFrameHighTextBox.Text, out float frameHigh)) binding.Hazard.FlyingParam3 = frameHigh;
+                }
+            }
+
+            if (binding.Trigger?.HasPosition == true)
+            {
+                if (TryFloat(GameplayTriggerXTextBox.Text, out float triggerX)) binding.Trigger.Position.X = triggerX;
+                if (TryFloat(GameplayTriggerYTextBox.Text, out float triggerY)) binding.Trigger.Position.Y = triggerY;
+                if (TryFloat(GameplayTriggerZTextBox.Text, out float triggerZ)) binding.Trigger.Position.Z = triggerZ;
+                if (TryFloat(GameplayTriggerRadiusTextBox.Text, out float radius) && radius >= 0f) binding.Trigger.Radius = radius;
+            }
+
+            HazardEditState afterHazard = HazardEditState.Capture(binding);
+            TriggerEditState afterTrigger = TriggerEditState.Capture(binding);
+            bool hazardChanged = beforeHazard != afterHazard;
+            bool triggerChanged = beforeTrigger != afterTrigger;
+            if (!hazardChanged && !triggerChanged) return;
+            var assets = new List<(string Format, object Asset, string Path)>();
+            if (hazardChanged) assets.Add(("HZB", m_game.hzb, m_game.currentHZBfile));
+            if (triggerChanged)
+            {
+                bool main = string.Equals(binding.TriggerSource, "MAIN", StringComparison.OrdinalIgnoreCase);
+                assets.Add(("TRB", main ? m_game.mainTriggerFile : m_game.environmentTriggerFile,
+                    main ? m_game.currentMainTriggerPath : m_game.currentEnvironmentTriggerPath));
+            }
+            RecordAppliedMultiEdit(assets, "Edit gameplay interaction",
+                () => { if (afterHazard != null) afterHazard.Apply(binding); if (afterTrigger != null) afterTrigger.Apply(binding); },
+                () => { if (beforeHazard != null) beforeHazard.Apply(binding); if (beforeTrigger != null) beforeTrigger.Apply(binding); });
+        }
+
+        private static bool TryFloat(string text, out float value) =>
+            float.TryParse(text, NumberStyles.Float, Ci, out value) && float.IsFinite(value);
+
+        private void GameplayGoToTrigger_Click(object sender, RoutedEventArgs e)
+        {
+            if (GameplayInteractionListBox.SelectedItem is GameplayInteractionEntry entry && entry.Binding.Trigger != null)
+                SelectTrigger(entry.Binding.TriggerSource, entry.Binding.TriggerIndex);
+        }
+
+        private void GameplayGoToObject_Click(object sender, RoutedEventArgs e)
+        {
+            if (GameplayInteractionListBox.SelectedItem is not GameplayInteractionEntry entry) return;
+            SceneObjectEntry target = m_game.sceneObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, entry.FirstLinkedObjectId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.ObjectName, entry.FirstLinkedObjectId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.ModelName, entry.FirstLinkedObjectId, StringComparison.OrdinalIgnoreCase));
+            if (target != null) SelectSceneObject(target.Id);
+        }
+
+        private async void GameplaySaveHazard_Click(object sender, RoutedEventArgs e) => await SaveHazardsAsync();
+        private async void GameplaySaveTrigger_Click(object sender, RoutedEventArgs e)
+        {
+            if (GameplayInteractionListBox.SelectedItem is GameplayInteractionEntry entry)
+                await SaveTriggerAsync(entry.Binding.TriggerSource);
         }
 
         public void SelectBricks(int[] indices, bool[] colored)
@@ -618,23 +946,26 @@ namespace LR1TrackEditor
             {
                 if (m_game?.pwb == null) return;
                 var selected = PWBListBox.SelectedItems.Cast<Brick>().ToList();
-                int colorOffset = 0, whiteOffset = 0;
+                var colors = selected.Where(brick => brick.colored)
+                    .Select(brick => (brick.index, Value: m_game.pwb.ColorBricks[brick.index])).ToArray();
+                var whites = selected.Where(brick => !brick.colored)
+                    .Select(brick => (brick.index, Value: m_game.pwb.WhiteBricks[brick.index])).ToArray();
+                if (colors.Length == 0 && whites.Length == 0) return;
+                var pwb = m_game.pwb;
                 m_game.SelectedBrickIndices.Clear();
-                foreach (var brick in selected)
+                void Delete()
                 {
-                    if (brick.colored)
-                    {
-                        m_game.pwb.ColorBricks.RemoveAt(brick.index - colorOffset);
-                        colorOffset++;
-                    }
-                    else
-                    {
-                        m_game.pwb.WhiteBricks.RemoveAt(brick.index - whiteOffset);
-                        whiteOffset++;
-                    }
+                    foreach (var brick in colors) pwb.ColorBricks.Remove(brick.Value);
+                    foreach (var brick in whites) pwb.WhiteBricks.Remove(brick.Value);
                 }
+                void Restore()
+                {
+                    foreach (var brick in colors.OrderBy(item => item.index)) pwb.ColorBricks.Insert(brick.index, brick.Value);
+                    foreach (var brick in whites.OrderBy(item => item.index)) pwb.WhiteBricks.Insert(brick.index, brick.Value);
+                }
+                Delete();
+                RecordAppliedEdit("PWB", pwb, m_game.currentPWBfile, "Delete powerups", Delete, Restore);
                 RefreshPWBCore(false);
-                if (!m_edits.Contains("PWB")) m_edits.Add("PWB");
             });
         }
 
@@ -673,29 +1004,54 @@ namespace LR1TrackEditor
             });
         }
 
-        // ── OpenWarning — synchronous for no-edit case, async otherwise ───────────
-        public bool OpenWarning()
-        {
-            if (m_edits.Count == 0) return true;
-            // Can't block MonoGame thread; schedule dialog and return false.
-            // The dialog will call the opener if confirmed.
-            return false;
-        }
-
         // Called when the user explicitly requests to open (via menu on Avalonia thread)
         private async Task OpenWithWarningAsync(int filterIndex)
         {
-            if (m_edits.Count > 0)
+            string[] dirty = GetDirtyFileLabels();
+            if (dirty.Length > 0)
             {
-                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", m_edits) + "\nDiscard and load anyway?");
+                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", dirty) + "\nDiscard and load anyway?");
                 if (!ok) return;
             }
             await RequestOpenFileAsync(filterIndex);
         }
 
+        public void OpenFileWithWarning()
+        {
+            Dispatcher.UIThread.Post(async () => await OpenWithWarningAsync(1));
+        }
+
+        private void EditorWindow_KeyDown(object sender, KeyEventArgs e)
+        {
+            if ((e.KeyModifiers & KeyModifiers.Control) != 0 && e.Key == Key.Z)
+            {
+                e.Handled = true;
+                UndoEdit();
+                return;
+            }
+            if ((e.KeyModifiers & KeyModifiers.Control) != 0 && e.Key == Key.Y)
+            {
+                e.Handled = true;
+                RedoEdit();
+                return;
+            }
+            if (e.Key == Key.O && (e.KeyModifiers & KeyModifiers.Control) != 0)
+            {
+                e.Handled = true;
+                OpenFileWithWarning();
+            }
+        }
+
         public void ApplyRuntimeSettings()
         {
-            m_game?.RefreshProjectionSettings();
+            if (m_game != null)
+            {
+                m_game.doTextures = Settings.Default.doTextures;
+                m_game.doVertexColors = Settings.Default.doVertexColors;
+                m_game.doDrawSKB = Settings.Default.doSkybox;
+                m_game.RefreshProjectionSettings();
+            }
+            UpdateViewMenuChecks();
         }
 
         // ── File dialogs (Avalonia StorageProvider) ──────────────────────────────
@@ -742,13 +1098,12 @@ namespace LR1TrackEditor
 
         private static FilePickerFileType[] BuildOpenFilters(int filterIndex)
         {
-            var all = new FilePickerFileType("Track Files") { Patterns = new[] { "*.RAB", "*.GDB", "*.PWB", "*.RRB", "*.WDB" } };
+            var all = new FilePickerFileType("Track Files") { Patterns = new[] { "*.RAB", "*.GDB", "*.WDB" } };
             return filterIndex switch
             {
                 1 => new[] { new FilePickerFileType("Track Files") { Patterns = new[] { "*.RAB" } }, all },
                 2 => new[] { new FilePickerFileType("3D Objects") { Patterns = new[] { "*.GDB" } }, all },
-                3 => new[] { new FilePickerFileType("AI Paths") { Patterns = new[] { "*.RRB" } }, all },
-                4 => new[] { new FilePickerFileType("3D Scenes") { Patterns = new[] { "*.WDB" } }, all },
+                4 => new[] { new FilePickerFileType("World Databases") { Patterns = new[] { "*.WDB" } }, all },
                 _ => new[] { all }
             };
         }
@@ -760,9 +1115,13 @@ namespace LR1TrackEditor
             Dispatcher.UIThread.Post(async () => await OpenWithWarningAsync(1));
         }
 
-        private void MenuReload_Click(object sender, RoutedEventArgs e)
+        private void MenuUndo_Click(object sender, RoutedEventArgs e) => UndoEdit();
+
+        private void MenuRedo_Click(object sender, RoutedEventArgs e) => RedoEdit();
+
+        private async void MenuSaveOptions_Click(object sender, RoutedEventArgs e)
         {
-            m_game?.Reload();
+            await ShowDirtySaveDialogAsync();
         }
 
         private async void MenuSaveSkybox_Click(object sender, RoutedEventArgs e)
@@ -778,7 +1137,7 @@ namespace LR1TrackEditor
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SKB", m_game.skb.Source, path)))
                 {
                     m_game.currentSKBfile = path;
-                    m_edits.Remove("SKB");
+                    MarkAssetSaved(m_game.skb.Source, path);
                 }
             }
         }
@@ -792,7 +1151,7 @@ namespace LR1TrackEditor
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SKB", m_game.skb.Source, path)))
                 {
                     m_game.currentSKBfile = path;
-                    m_edits.Remove("SKB");
+                    MarkAssetSaved(m_game.skb.Source, path);
                 }
             }
         }
@@ -803,7 +1162,7 @@ namespace LR1TrackEditor
             if (!string.IsNullOrWhiteSpace(m_game.currentPWBfile))
             {
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, m_game.currentPWBfile)))
-                    m_edits.Remove("PWB");
+                    MarkAssetSaved(m_game.pwb, m_game.currentPWBfile);
             }
             else
             {
@@ -813,7 +1172,7 @@ namespace LR1TrackEditor
                     if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, path)))
                     {
                         m_game.currentPWBfile = path;
-                        m_edits.Remove("PWB");
+                        MarkAssetSaved(m_game.pwb, path);
                     }
                 }
             }
@@ -828,7 +1187,7 @@ namespace LR1TrackEditor
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("PWB", m_game.pwb, path)))
                 {
                     m_game.currentPWBfile = path;
-                    m_edits.Remove("PWB");
+                    MarkAssetSaved(m_game.pwb, path);
                 }
             }
         }
@@ -840,24 +1199,27 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No WDB scene loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() =>
+            await TryNativeSaveAsync(() =>
             {
                 foreach (KeyValuePair<WDB, string> scene in m_game.scenePaths.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
+                {
                     NativeSaveService.SaveAtomic("WDB", scene.Key, scene.Value);
-            })) m_edits.Remove("WDB");
+                    MarkAssetSaved(scene.Key, scene.Value);
+                }
+            });
         }
 
         private async void MenuSaveObjectsAs_Click(object sender, RoutedEventArgs e)
         {
             if (m_game?.wdb == null) return;
-            string path = await RequestSaveFileAsync("World database|*.WDB", Path.GetFileName(m_game.currentWDBfile) ?? "TRACK.WDB");
+            string path = await RequestSaveFileAsync("World Database|*.WDB", Path.GetFileName(m_game.currentWDBfile) ?? "TRACK.WDB");
             if (path != null)
             {
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("WDB", m_game.wdb, path)))
                 {
                     m_game.currentWDBfile = path;
                     m_game.scenePaths[m_game.wdb] = path;
-                    m_edits.Remove("WDB");
+                    MarkAssetSaved(m_game.wdb, path);
                 }
             }
         }
@@ -870,7 +1232,7 @@ namespace LR1TrackEditor
                 return;
             }
             if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("SPB", m_game.spb, m_game.currentSPBfile)))
-                m_edits.Remove("SPB");
+                MarkAssetSaved(m_game.spb, m_game.currentSPBfile);
         }
 
         private async void MenuSaveCheckpoints_Click(object sender, RoutedEventArgs e)
@@ -881,7 +1243,50 @@ namespace LR1TrackEditor
                 return;
             }
             if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("CPB", m_game.cpb, m_game.currentCPBfile)))
-                m_edits.Remove("CPB");
+                MarkAssetSaved(m_game.cpb, m_game.currentCPBfile);
+        }
+
+        private async void MenuSaveHazards_Click(object sender, RoutedEventArgs e) => await SaveHazardsAsync();
+
+        private async Task SaveHazardsAsync()
+        {
+            if (m_game?.hzb == null || string.IsNullOrWhiteSpace(m_game.currentHZBfile))
+            {
+                await ShowMessageAsync("Error", "No writable HZB loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("HZB", m_game.hzb, m_game.currentHZBfile)))
+                MarkAssetSaved(m_game.hzb, m_game.currentHZBfile);
+        }
+
+        private async void MenuSaveTriggers_Click(object sender, RoutedEventArgs e)
+        {
+            bool found = false;
+            if (m_game?.environmentTriggerFile != null && !string.IsNullOrWhiteSpace(m_game.currentEnvironmentTriggerPath))
+            {
+                found = true;
+                await SaveTriggerAsync("ENVIRON");
+            }
+            if (m_game?.mainTriggerFile != null && !string.IsNullOrWhiteSpace(m_game.currentMainTriggerPath))
+            {
+                found = true;
+                await SaveTriggerAsync("MAIN");
+            }
+            if (!found) await ShowMessageAsync("Error", "No writable TRB loaded.");
+        }
+
+        private async Task SaveTriggerAsync(string source)
+        {
+            bool main = string.Equals(source, "MAIN", StringComparison.OrdinalIgnoreCase);
+            TRB triggerFile = main ? m_game?.mainTriggerFile : m_game?.environmentTriggerFile;
+            string path = main ? m_game?.currentMainTriggerPath : m_game?.currentEnvironmentTriggerPath;
+            if (triggerFile == null || string.IsNullOrWhiteSpace(path))
+            {
+                await ShowMessageAsync("Error", "No writable " + source + " TRB loaded.");
+                return;
+            }
+            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("TRB", triggerFile, path)))
+                MarkAssetSaved(triggerFile, path);
         }
 
         private async void MenuSaveAiPaths_Click(object sender, RoutedEventArgs e)
@@ -891,11 +1296,14 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable RRB paths loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() =>
+            await TryNativeSaveAsync(() =>
             {
                 foreach (RRBFile path in m_game.rrbs.Where(item => item?.rrbfile != null && !string.IsNullOrWhiteSpace(item.filepath)))
+                {
                     NativeSaveService.SaveAtomic("RRB", path.rrbfile, path.filepath);
-            })) m_edits.Remove("RRB");
+                    MarkAssetSaved(path.rrbfile, path.filepath);
+                }
+            });
         }
 
         private void MenuExit_Click(object sender, RoutedEventArgs e)
@@ -1018,7 +1426,31 @@ namespace LR1TrackEditor
                 return;
             }
 
-            if (sender == GeneralAIPathsCheckBox)
+            if (sender == GeneralTexturesCheckBox)
+            {
+                bool value = GeneralTexturesCheckBox.IsChecked == true;
+                m_game.doTextures = value;
+                IsTexturesChecked = value;
+                Settings.Default.doTextures = value;
+                MenuTextures.IsChecked = value;
+            }
+            else if (sender == GeneralVertexColorsCheckBox)
+            {
+                bool value = GeneralVertexColorsCheckBox.IsChecked == true;
+                m_game.doVertexColors = value;
+                IsVertexColorsChecked = value;
+                Settings.Default.doVertexColors = value;
+                MenuVertexColors.IsChecked = value;
+            }
+            else if (sender == GeneralSkyboxesCheckBox)
+            {
+                bool value = GeneralSkyboxesCheckBox.IsChecked == true;
+                m_game.doDrawSKB = value;
+                IsSkyboxChecked = value;
+                Settings.Default.doSkybox = value;
+                MenuSkybox.IsChecked = value;
+            }
+            else if (sender == GeneralAIPathsCheckBox)
             {
                 bool value = GeneralAIPathsCheckBox.IsChecked == true;
                 m_game.doDrawRRB = value;
@@ -1035,19 +1467,9 @@ namespace LR1TrackEditor
                 IsEmittersChecked = value;
                 MenuEmitters.IsChecked = value;
             }
-            else if (sender == GeneralCollisionCheckBox)
+            else if (sender == GeneralBoundingVolumesCheckBox)
             {
-                bool value = GeneralCollisionCheckBox.IsChecked == true;
-                m_game.doDrawCollision = value;
-                IsCollisionChecked = value;
-                MenuCollision.IsChecked = value;
-                SkyboxCollisionCheckbox.IsChecked = value;
-            }
-            else if (sender == GeneralCheckpointMeshesCheckBox)
-            {
-                bool value = GeneralCheckpointMeshesCheckBox.IsChecked == true;
-                m_game.doDrawCheckpointCollision = value;
-                IsCheckpointMeshesChecked = value;
+                ToggleBoundingVolumes();
             }
             else if (sender == GeneralPowerupBricksCheckBox)
             {
@@ -1057,6 +1479,84 @@ namespace LR1TrackEditor
                 MenuPowerups.IsChecked = value;
             }
 
+            SyncDisplayGroupChecks();
+        }
+
+        private void GeneralDisplayOption_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (m_updatingDisplayGroupChecks)
+                return;
+
+            if (sender == GeneralShowConsoleCheckBox)
+                Settings.Default.ShowConsole = GeneralShowConsoleCheckBox.IsChecked == true;
+
+            Settings.Default.Save();
+        }
+
+        private void GeneralDisplayOption_LostFocus(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (float.TryParse(GeneralFoVTextBox.Text, NumberStyles.Float, Ci, out float fov))
+                Settings.Default.FoV = fov;
+            if (float.TryParse(GeneralRenderDistanceTextBox.Text, NumberStyles.Float, Ci, out float distance))
+                Settings.Default.RenderDistance = distance;
+
+            Settings.Default.Save();
+            ApplyRuntimeSettings();
+        }
+
+        private bool? GetBoundingVolumesState()
+        {
+            int visibleCount = (IsCollisionChecked ? 1 : 0) +
+                (IsCheckpointMeshesChecked ? 1 : 0) +
+                (IsTriggerVolumesChecked ? 1 : 0);
+            return visibleCount == 0 ? false : visibleCount == 3 ? true : null;
+        }
+
+        private void SetBoundingVolumeVisibility(bool collision, bool checkpoints, bool triggers)
+        {
+            m_game.doDrawCollision = collision;
+            m_game.doDrawCheckpointCollision = checkpoints;
+            m_game.doDrawTriggerCollision = triggers;
+            IsCollisionChecked = collision;
+            IsCheckpointMeshesChecked = checkpoints;
+            IsTriggerVolumesChecked = triggers;
+            MenuCollision.IsChecked = collision;
+            SkyboxCollisionCheckbox.IsChecked = collision;
+        }
+
+        public void ToggleBoundingVolumes()
+        {
+            if (m_game == null)
+                return;
+
+            bool collision = m_game.doDrawCollision;
+            bool checkpoints = m_game.doDrawCheckpointCollision;
+            bool triggers = m_game.doDrawTriggerCollision;
+            if (collision || checkpoints || triggers)
+            {
+                m_hiddenBoundingVolumeSelection = (collision, checkpoints, triggers);
+                SetBoundingVolumeVisibility(false, false, false);
+            }
+            else if (m_hiddenBoundingVolumeSelection is { } previous)
+            {
+                SetBoundingVolumeVisibility(previous.Collision, previous.Checkpoints, previous.Triggers);
+                m_hiddenBoundingVolumeSelection = null;
+            }
+            else
+            {
+                SetBoundingVolumeVisibility(true, true, true);
+            }
+            SyncDisplayGroupChecks();
+        }
+
+        private void VolumeDisplay_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
+        {
+            if (m_updatingDisplayGroupChecks || m_game == null) return;
+            SetBoundingVolumeVisibility(
+                CollisionVolumesCheckBox.IsChecked == true,
+                CheckpointVolumesCheckBox.IsChecked == true,
+                TriggerVolumesCheckBox.IsChecked == true);
+            m_hiddenBoundingVolumeSelection = null;
             SyncDisplayGroupChecks();
         }
 
@@ -1078,26 +1578,59 @@ namespace LR1TrackEditor
             }
 
             string selectedKey = SkyboxSelector.SelectedItem?.ToString();
-            if (selectedKey != null)
-                m_game.skb.SetState(selectedKey, grad);
-            m_game.skb.InitialState = DefaultSkyboxSelector.SelectedItem?.ToString() ?? m_game.skb.InitialState;
+            string beforeInitial = m_game.skb.InitialState;
+            float? beforeOffset = m_game.skb.HeightOffset;
+            SKB_Gradient beforeGrad = selectedKey == null ? null : CloneGradient(m_game.skb.GetState(selectedKey));
+            string afterInitial = DefaultSkyboxSelector.SelectedItem?.ToString() ?? beforeInitial;
+            float? afterOffset;
             if (SkyboxFloatCheckbox.IsChecked == true)
             {
                 if (float.TryParse(SkyboxFloatBox.Text, NumberStyles.Float, Ci, out float horizonOffset))
-                    m_game.skb.HeightOffset = horizonOffset;
+                    afterOffset = horizonOffset;
                 else { await ShowMessageAsync("Error", "Invalid horizon offset value."); return; }
             }
             else
             {
-                m_game.skb.HeightOffset = null;
+                afterOffset = null;
             }
+            if (beforeInitial == afterInitial && beforeOffset == afterOffset &&
+                (selectedKey == null || GradientsEqual(beforeGrad, grad))) return;
+            var skybox = m_game.skb;
+            void Set(SKB_Gradient value, string initial, float? offset)
+            {
+                if (selectedKey != null) skybox.SetState(selectedKey, CloneGradient(value));
+                skybox.InitialState = initial;
+                skybox.HeightOffset = offset;
+            }
+            Set(grad, afterInitial, afterOffset);
+            UpdateSkyboxMesh();
+            RecordAppliedEdit("SKB", skybox.Source, m_game.currentSKBfile, "Edit skybox",
+                () => Set(grad, afterInitial, afterOffset),
+                () => Set(beforeGrad, beforeInitial, beforeOffset));
+        }
+
+        private static SKB_Gradient CloneGradient(SKB_Gradient source) => source == null ? null : new SKB_Gradient
+        {
+            TopColor = new LRColor(source.TopColor.R, source.TopColor.G, source.TopColor.B, source.TopColor.A),
+            MiddleColor = new LRColor(source.MiddleColor.R, source.MiddleColor.G, source.MiddleColor.B, source.MiddleColor.A),
+            BottomColor = new LRColor(source.BottomColor.R, source.BottomColor.G, source.BottomColor.B, source.BottomColor.A),
+            DurationMs = source.DurationMs
+        };
+
+        private static bool GradientsEqual(SKB_Gradient left, SKB_Gradient right) =>
+            left.DurationMs == right.DurationMs &&
+            left.TopColor.R == right.TopColor.R && left.TopColor.G == right.TopColor.G && left.TopColor.B == right.TopColor.B &&
+            left.MiddleColor.R == right.MiddleColor.R && left.MiddleColor.G == right.MiddleColor.G && left.MiddleColor.B == right.MiddleColor.B &&
+            left.BottomColor.R == right.BottomColor.R && left.BottomColor.G == right.BottomColor.G && left.BottomColor.B == right.BottomColor.B;
+
+        private void UpdateSkyboxMesh()
+        {
             var defGrad = m_game.skb.GetState(m_game.skb.InitialState);
             m_game.skbmesh = Utils.GenerateSKBMesh(
                 new Microsoft.Xna.Framework.Color(defGrad.TopColor.R, defGrad.TopColor.G, defGrad.TopColor.B),
                 new Microsoft.Xna.Framework.Color(defGrad.MiddleColor.R, defGrad.MiddleColor.G, defGrad.MiddleColor.B),
                 new Microsoft.Xna.Framework.Color(defGrad.BottomColor.R, defGrad.BottomColor.G, defGrad.BottomColor.B),
                 m_game.skb.HeightOffset);
-            if (!m_edits.Contains("SKB")) m_edits.Add("SKB");
         }
 
         // ── PWB tab handlers ──────────────────────────────────────────────────────
@@ -1130,9 +1663,16 @@ namespace LR1TrackEditor
                 return;
             }
 
-            if (brick.colored) m_game.pwb.ColorBricks[brick.index].Position = new LRVector3(x, y, z);
-            else m_game.pwb.WhiteBricks[brick.index].Position = new LRVector3(x, y, z);
-            MarkPwbEdited();
+            var before = new LRVector3(currentPosition.X, currentPosition.Y, currentPosition.Z);
+            var after = new LRVector3(x, y, z);
+            void Set(LRVector3 value)
+            {
+                if (brick.colored) m_game.pwb.ColorBricks[brick.index].Position = new LRVector3(value.X, value.Y, value.Z);
+                else m_game.pwb.WhiteBricks[brick.index].Position = new LRVector3(value.X, value.Y, value.Z);
+            }
+            Set(after);
+            RecordAppliedEdit("PWB", m_game.pwb, m_game.currentPWBfile, "Move powerup",
+                () => Set(after), () => Set(before));
             RefreshPWBCore(true);
         }
 
@@ -1144,8 +1684,7 @@ namespace LR1TrackEditor
             if (sel == null || sel.Count == 0) return;
             string newColor = BrickColorComboBox.SelectedItem?.ToString();
             if (newColor == null) return;
-            // Changing colors not fully implemented here; mark as edited
-            MarkPwbEdited();
+            // Color selection does not yet mutate the native PWB.
         }
 
         private void BrickDelete_Click(object sender, RoutedEventArgs e) => DeleteSelectedBricks();
@@ -1284,32 +1823,18 @@ namespace LR1TrackEditor
             };
         }
 
-        private async void RRBAddNew_Click(object sender, RoutedEventArgs e)
-        {
-            var filters = new[] { new FilePickerFileType("AI Paths") { Patterns = new[] { "*.RRB" } } };
-            var topLevel = TopLevel.GetTopLevel(this);
-            var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open RRB", FileTypeFilter = filters });
-            if (files.Count > 0)
-            {
-                string path = files[0].TryGetLocalPath();
-                if (path != null)
-                {
-                    if (m_game.rrbs.Any(r => r.filepath == path)) { await ShowMessageAsync("Notice", "That RRB file is already loaded."); return; }
-                    m_game.rrbs.Add(Loader.loadRRBFile(path));
-                    refreshRRB();
-                }
-            }
-        }
-
         private async void RRBSaveSelected_Click(object sender, RoutedEventArgs e)
         {
             if (RRBListView.SelectedItem is not RrbEntry entry) return;
             var rrb = m_game.rrbs[entry.Index];
-            string path = await RequestSaveFileAsync("AI Paths|*.RRB", Path.GetFileName(rrb.filepath) ?? "path.RRB");
+            string path = await RequestSaveFileAsync("Racer Route Records|*.RRB", Path.GetFileName(rrb.filepath) ?? "path.RRB");
             if (path != null)
             {
                 if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("RRB", rrb.rrbfile, path)))
+                {
                     rrb.filepath = path;
+                    MarkAssetSaved(rrb.rrbfile, path);
+                }
             }
         }
 
@@ -1470,6 +1995,7 @@ namespace LR1TrackEditor
             if (m_game == null) return;
             if (sender == TriggerEnvironmentCheckBox) m_game.doDrawEnvironmentTRB = TriggerEnvironmentCheckBox.IsChecked == true;
             else if (sender == TriggerMainCheckBox) m_game.doDrawMainTRB = TriggerMainCheckBox.IsChecked == true;
+			else if (sender == TargetPointsCheckBox) m_game.doDrawTargetPoints = TargetPointsCheckBox.IsChecked == true;
         }
 
         private List<TriggerEntry> BuildTriggerEntries()
@@ -1477,6 +2003,7 @@ namespace LR1TrackEditor
             List<TriggerEntry> entries = new List<TriggerEntry>();
             AddTriggerEntries(entries, "ENVIRON", m_game?.environmentTriggerFile);
             AddTriggerEntries(entries, "MAIN", m_game?.mainTriggerFile);
+			AddTargetPointEntries(entries, "TGB", m_game?.targetPointFile);
             return entries;
         }
 
@@ -1523,6 +2050,29 @@ namespace LR1TrackEditor
             }
             return "Main";
         }
+
+		private static void AddTargetPointEntries(List<TriggerEntry> p_entries, string p_source, TGB p_tgb)
+		{
+			if (p_tgb?.Targets == null) return;
+			for (int i = 0; i < p_tgb.Targets.Length; i++)
+			{
+				TGB_Trigger target = p_tgb.Targets[i];
+				if (target == null) continue;
+				LRVector3 position = target.Position;
+				p_entries.Add(new TriggerEntry
+				{
+					Source = p_source,
+					Index = i,
+					Class = "Target point",
+					X = position != null ? position.X : (float?)null,
+					Y = position != null ? position.Y : (float?)null,
+					Z = position != null ? position.Z : (float?)null,
+					Radius = 0f,
+					Name = target.HasCheckpointId ? "Target index " + target.CheckpointId.ToString(Ci) : "",
+					Int2B = target.HasCheckpointId ? target.CheckpointId : -1
+				});
+			}
+		}
 
         // ── Animated objects tab handlers ─────────────────────────────────────────
         private void AnimatedObjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1619,10 +2169,11 @@ namespace LR1TrackEditor
         private async void Window_Closing(object sender, WindowClosingEventArgs e)
         {
             if (m_forceClose) return;
-            if (m_edits.Count > 0)
+            string[] dirty = GetDirtyFileLabels();
+            if (dirty.Length > 0)
             {
                 e.Cancel = true;
-                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", m_edits) + "\nDiscard and exit?");
+                bool ok = await ShowConfirmAsync("Warning", "You have unsaved changes in: " + string.Join(", ", dirty) + "\nDiscard and exit?");
                 if (!ok)
                 {
                     return;
@@ -1630,7 +2181,7 @@ namespace LR1TrackEditor
 
                 Settings.Default.SetWindowSize((int)Width, (int)Height);
                 Settings.Default.Save();
-                m_edits.Clear();
+                ClearEdits();
                 m_forceClose = true;
                 m_game?.Exit();
                 Dispatcher.UIThread.Post(Close);

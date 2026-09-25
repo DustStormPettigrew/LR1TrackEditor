@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using LibLR1;
 using LR1TrackEditor.Scene;
+using LR1Tools.Scene.Assembly;
 
 namespace LR1TrackEditor.Validation
 {

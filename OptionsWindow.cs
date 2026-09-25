@@ -16,8 +16,6 @@ namespace LR1TrackEditor
 
         private CheckBox cbTextures, cbVertexColors, cbSkyboxes, cbPowerups, cbObjects;
         private CheckBox cbGhost, cbConsole;
-        private CheckBox cbTrackPowerups, cbTrackRacerPaths, cbTrackCollision, cbTrackCheckpoints;
-        private CheckBox cbTrackEmitters, cbTrackStartPositions, cbTrackHazards, cbTrackSkybox;
         private TextBox tbRenderDist, tbFlySpeed, tbFoV;
         private TextBox tbBgR, tbBgG, tbBgB;
         private Border bgColorPreview;
@@ -80,24 +78,6 @@ namespace LR1TrackEditor
             colorRow.Children.Add(tbBgB);
             root.Children.Add(colorRow);
 
-            root.Children.Add(SectionLabel("Load when opening a track (.RAB)"));
-            cbTrackPowerups = new CheckBox { Content = "Power Up Blocks" };
-            cbTrackRacerPaths = new CheckBox { Content = "Racer Paths" };
-            cbTrackCollision = new CheckBox { Content = "Collision Geometry" };
-            cbTrackCheckpoints = new CheckBox { Content = "Checkpoints" };
-            cbTrackEmitters = new CheckBox { Content = "Emitters" };
-            cbTrackStartPositions = new CheckBox { Content = "Start Positions" };
-            cbTrackHazards = new CheckBox { Content = "Hazards" };
-            cbTrackSkybox = new CheckBox { Content = "Skybox" };
-
-            var trackGrid = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (var cb in new[] { cbTrackPowerups, cbTrackRacerPaths, cbTrackCollision, cbTrackCheckpoints, cbTrackEmitters, cbTrackStartPositions, cbTrackHazards, cbTrackSkybox })
-            {
-                cb.Margin = new Thickness(0, 0, 16, 4);
-                trackGrid.Children.Add(cb);
-            }
-            root.Children.Add(trackGrid);
-
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
             var btnSave = new Button { Content = "Save", MinWidth = 80 };
             var btnCancel = new Button { Content = "Cancel", MinWidth = 80 };
@@ -133,14 +113,6 @@ namespace LR1TrackEditor
             cbObjects.IsChecked = Settings.Default.AutoloadObject;
             cbGhost.IsChecked = Settings.Default.GhostPlacing;
             cbConsole.IsChecked = Settings.Default.ShowConsole;
-            cbTrackPowerups.IsChecked = Settings.Default.TrackLoadPowerups;
-            cbTrackRacerPaths.IsChecked = Settings.Default.TrackLoadRacerPaths;
-            cbTrackCollision.IsChecked = Settings.Default.TrackLoadCollisionGeometry;
-            cbTrackCheckpoints.IsChecked = Settings.Default.TrackLoadCheckpoints;
-            cbTrackEmitters.IsChecked = Settings.Default.TrackLoadEmitters;
-            cbTrackStartPositions.IsChecked = Settings.Default.TrackLoadStartPositions;
-            cbTrackHazards.IsChecked = Settings.Default.TrackLoadHazards;
-            cbTrackSkybox.IsChecked = Settings.Default.TrackLoadSkybox;
             tbRenderDist.Text = Settings.Default.RenderDistance.ToString(Ci);
             tbFlySpeed.Text = Settings.Default.FlySpeed.ToString(Ci);
             tbFoV.Text = Settings.Default.FoV.ToString(Ci);
@@ -172,15 +144,6 @@ namespace LR1TrackEditor
             Settings.Default.AutoloadObject = cbObjects.IsChecked == true;
             Settings.Default.GhostPlacing = cbGhost.IsChecked == true;
             Settings.Default.ShowConsole = cbConsole.IsChecked == true;
-            Settings.Default.TrackLoadPowerups = cbTrackPowerups.IsChecked == true;
-            Settings.Default.TrackLoadRacerPaths = cbTrackRacerPaths.IsChecked == true;
-            Settings.Default.TrackLoadCollisionGeometry = cbTrackCollision.IsChecked == true;
-            Settings.Default.TrackLoadCheckpoints = cbTrackCheckpoints.IsChecked == true;
-            Settings.Default.TrackLoadEmitters = cbTrackEmitters.IsChecked == true;
-            Settings.Default.TrackLoadStartPositions = cbTrackStartPositions.IsChecked == true;
-            Settings.Default.TrackLoadHazards = cbTrackHazards.IsChecked == true;
-            Settings.Default.TrackLoadSkybox = cbTrackSkybox.IsChecked == true;
-
             if (float.TryParse(tbRenderDist.Text, NumberStyles.Float, Ci, out float rd))
                 Settings.Default.RenderDistance = rd;
             if (float.TryParse(tbFlySpeed.Text, NumberStyles.Float, Ci, out float fs))

@@ -11,5 +11,6 @@
   <ItemGroup>
     <Compile Remove="Desktop\**\*.cs" />
     <ProjectReference Include="..\LR1TrackEditor.Scene\LR1TrackEditor.Scene.csproj" />
+    <ProjectReference Include="..\..\LR1Tools\Scene.Assembly\LR1Tools.Scene.Assembly.csproj" />
   </ItemGroup>
 </Project>

@@ -34,7 +34,7 @@
       <MenuItem Header="_File">
         <MenuItem Header="_Open... (Ctrl+O)" Click="MenuOpen_Click"/>
         <Separator/>
-        <MenuItem Header="_Reload (Ctrl+R)" Click="MenuReload_Click"/>
+        <MenuItem Header="Save..." Click="MenuSaveOptions_Click"/>
         <Separator/>
         <MenuItem Header="_Save">
           <MenuItem Header="Save S_kybox" Click="MenuSaveSkybox_Click"/>
@@ -42,6 +42,8 @@
           <MenuItem Header="Save _Objects" Click="MenuSaveObjects_Click"/>
           <MenuItem Header="Save Start _Positions" Click="MenuSaveStartPositions_Click"/>
           <MenuItem Header="Save _Checkpoints" Click="MenuSaveCheckpoints_Click"/>
+          <MenuItem Header="Save _Hazards" Click="MenuSaveHazards_Click"/>
+          <MenuItem Header="Save _Triggers" Click="MenuSaveTriggers_Click"/>
           <MenuItem Header="Save _AI Paths" Click="MenuSaveAiPaths_Click"/>
         </MenuItem>
         <MenuItem Header="Save _As">
@@ -51,6 +53,10 @@
         </MenuItem>
         <Separator/>
         <MenuItem Header="E_xit" Click="MenuExit_Click"/>
+      </MenuItem>
+      <MenuItem Header="_Edit">
+        <MenuItem x:Name="MenuUndo" Header="_Undo (Ctrl+Z)" Click="MenuUndo_Click" IsEnabled="False"/>
+        <MenuItem x:Name="MenuRedo" Header="_Redo (Ctrl+Y)" Click="MenuRedo_Click" IsEnabled="False"/>
       </MenuItem>
       <MenuItem Header="_View">
         <MenuItem x:Name="MenuSkybox" Header="_Skybox" Click="MenuViewToggle_Click"/>
@@ -78,6 +84,7 @@
       <StackPanel Orientation="Horizontal" Margin="6,0" VerticalAlignment="Center" Spacing="16">
         <TextBlock x:Name="CameraPositionLabel" FontSize="11" Text="Camera: 0, 0, 0"/>
         <TextBlock x:Name="CameraSpeedLabel" FontSize="11" Text="Speed: 2"/>
+        <TextBlock x:Name="DirtyFilesLabel" FontSize="11" Text="" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
     </Border>
 
@@ -117,20 +124,45 @@
       <!-- General Tab -->
       <TabItem Header="General">
         <StackPanel Margin="8" Spacing="8">
+          <Border BorderBrush="#808080" BorderThickness="1" Padding="8">
+            <StackPanel Spacing="6">
+              <TextBlock Text="Display Options" FontWeight="Bold"/>
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Field-of-View:" Width="110" VerticalAlignment="Center"/>
+                <TextBox x:Name="GeneralFoVTextBox" Width="80" LostFocus="GeneralDisplayOption_LostFocus"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Render Distance:" Width="110" VerticalAlignment="Center"/>
+                <TextBox x:Name="GeneralRenderDistanceTextBox" Width="80" LostFocus="GeneralDisplayOption_LostFocus"/>
+              </StackPanel>
+              <CheckBox x:Name="GeneralShowConsoleCheckBox" Content="Show Console"
+                        IsCheckedChanged="GeneralDisplayOption_Changed"/>
+            </StackPanel>
+          </Border>
+
+          <Border BorderBrush="#808080" BorderThickness="1" Padding="8">
+            <StackPanel Spacing="6">
           <TextBlock Text="Display Groups" FontWeight="Bold"/>
-          <CheckBox x:Name="GeneralAIPathsCheckBox" Content="AI Paths"
+          <CheckBox x:Name="GeneralTexturesCheckBox" Content="Textures"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralVertexColorsCheckBox" Content="Vertex Colors"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralSkyboxesCheckBox" Content="Skyboxes"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralAIPathsCheckBox" Content="Racer Route Records"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralCameraPathCheckBox" Content="Camera Path" IsEnabled="False"
                     x:DataType="local:CameraPathEntry"
                     IsChecked="{Binding Visible, Mode=TwoWay, FallbackValue=False, TargetNullValue=False}"/>
           <CheckBox x:Name="GeneralEmittersCheckBox" Content="Emitters"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
-          <CheckBox x:Name="GeneralCollisionCheckBox" Content="Collision Geometry"
-                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
-          <CheckBox x:Name="GeneralCheckpointMeshesCheckBox" Content="Checkpoint Meshes"
+          <CheckBox x:Name="GeneralBoundingVolumesCheckBox" Content="Bounding Volumes"
+                    IsThreeState="True" ToolTip.Tip="Controls the Collision Volumes, Checkpoints, and Triggers selections on the Volumes tab."
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralPowerupBricksCheckBox" Content="Power-up Bricks"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+            </StackPanel>
+          </Border>
         </StackPanel>
       </TabItem>
 
@@ -240,12 +272,11 @@
       </TabItem>
 
       <!-- RRB Tab -->
-      <TabItem Header="AI Paths">
+      <TabItem Header="Racer Route Records">
         <DockPanel>
           <StackPanel DockPanel.Dock="Bottom" Margin="4" Spacing="4">
             <CheckBox x:Name="RRBEditCheckBox" Content="Edit mode"/>
             <StackPanel Orientation="Horizontal" Spacing="4">
-              <Button Content="Add New..." Click="RRBAddNew_Click"/>
               <Button Content="Save Selected" Click="RRBSaveSelected_Click"/>
               <Button Content="Edit Color" Click="RRBEditColor_Click"/>
               <Button Content="Unload Selected" Click="RRBUnloadSelected_Click"/>
@@ -310,7 +341,21 @@
       </TabItem>
 
       <!-- Triggers Tab -->
-      <TabItem Header="Triggers">
+      <TabItem Header="Volumes">
+        <StackPanel Margin="8" Spacing="8">
+          <TextBlock Text="Bounding Volume Display" FontWeight="Bold"/>
+          <TextBlock Text="Show or hide Bounding Volume (.BVB) geometry by its track role."
+                     FontSize="11" TextWrapping="Wrap"/>
+          <CheckBox x:Name="CollisionVolumesCheckBox" Content="Collision Volumes"
+                    IsCheckedChanged="VolumeDisplay_Changed"/>
+          <CheckBox x:Name="CheckpointVolumesCheckBox" Content="Checkpoints"
+                    IsCheckedChanged="VolumeDisplay_Changed"/>
+          <CheckBox x:Name="TriggerVolumesCheckBox" Content="Triggers"
+                    IsCheckedChanged="VolumeDisplay_Changed"/>
+        </StackPanel>
+      </TabItem>
+
+      <TabItem x:Name="TriggersTabItem" Header="Triggers">
         <DockPanel Margin="8">
           <StackPanel DockPanel.Dock="Top" Spacing="6">
             <TextBlock Text="Trigger Display" FontWeight="Bold"/>
@@ -320,6 +365,9 @@
             <CheckBox x:Name="TriggerMainCheckBox" Content="Main Trigger"
                       IsCheckedChanged="TriggerDisplay_Changed"/>
             <TextBlock x:Name="TriggerMainStatusLabel" FontSize="11" TextWrapping="Wrap"/>
+			<CheckBox x:Name="TargetPointsCheckBox" Content="Target Points (.TGB)"
+			          IsCheckedChanged="TriggerDisplay_Changed"/>
+			<TextBlock x:Name="TargetPointsStatusLabel" FontSize="11" TextWrapping="Wrap"/>
             <Grid ColumnDefinitions="1.15*,0.45*,0.9*,0.8*,0.8*,0.8*,0.85*,1.55*" Margin="2,4,0,0">
               <TextBlock Grid.Column="0" Text="Source" FontWeight="Bold" FontSize="11" Margin="0,0,6,0"/>
               <TextBlock Grid.Column="1" Text="#" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"/>
@@ -358,7 +406,7 @@
       </TabItem>
 
       <!-- Static Objects Tab -->
-      <TabItem Header="Static Obj">
+      <TabItem x:Name="StaticObjectsTabItem" Header="Static Obj">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" x:Name="StaticObjectStatusLabel" Margin="4,2" FontSize="11" TextWrapping="Wrap"/>
           <ListBox x:Name="StaticObjectListBox" SelectionChanged="StaticObjectList_SelectionChanged"/>
@@ -366,7 +414,7 @@
       </TabItem>
 
       <!-- Animated Objects Tab -->
-      <TabItem Header="Anim Obj">
+      <TabItem x:Name="AnimatedObjectsTabItem" Header="Anim Obj">
         <DockPanel>
           <StackPanel DockPanel.Dock="Bottom" Margin="4" Spacing="4">
             <TextBlock x:Name="AnimatedObjectStatusLabel" FontSize="11" TextWrapping="Wrap"/>
@@ -381,6 +429,116 @@
             </StackPanel>
           </StackPanel>
           <ListBox x:Name="AnimatedObjectListBox" SelectionChanged="AnimatedObjectList_SelectionChanged"/>
+        </DockPanel>
+      </TabItem>
+
+      <TabItem x:Name="GameplayTabItem" Header="Gameplay">
+        <DockPanel Margin="8">
+          <TextBlock DockPanel.Dock="Top" x:Name="InteractiveStatusLabel" FontSize="11" TextWrapping="Wrap"
+                     Text="Gameplay interactions resolved from HZB, TRB, WDB, collision, animation, and audio data."/>
+          <Grid Margin="0,8,0,0" RowDefinitions="145,*,Auto">
+            <ListBox x:Name="GameplayInteractionListBox" SelectionChanged="GameplayInteraction_SelectionChanged">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+              </ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="local:GameplayInteractionEntry">
+                  <Grid ColumnDefinitions="*,Auto" Margin="2,3">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Kind}" FontWeight="Bold"/>
+                      <TextBlock Text="{Binding EffectText}" FontSize="11"/>
+                      <TextBlock Text="{Binding SourceText}" FontSize="11"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" HorizontalAlignment="Right">
+                      <TextBlock Text="{Binding EventText}" FontSize="11"/>
+                      <TextBlock Text="{Binding EditabilityText}" FontSize="10" Opacity="0.75"/>
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <ScrollViewer Grid.Row="1" Margin="0,6,0,6">
+              <StackPanel x:Name="GameplayDetailsPanel" Spacing="5" IsVisible="False">
+                <TextBlock x:Name="GameplayTitleLabel" FontWeight="Bold" FontSize="14"/>
+                <TextBlock x:Name="GameplayEffectLabel" TextWrapping="Wrap"/>
+                <TextBlock x:Name="GameplaySourceLabel" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock x:Name="GameplayReadOnlyLabel" FontSize="11" Foreground="#D99A35" TextWrapping="Wrap"/>
+
+                <Grid x:Name="GameplayHazardFieldsPanel" ColumnDefinitions="145,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="4">
+                  <TextBlock Grid.Row="0" Text="Activation event" VerticalAlignment="Center"/>
+                  <TextBox Grid.Row="0" Grid.Column="1" x:Name="GameplayEventTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="1" Text="Tracked object" VerticalAlignment="Center"/>
+                  <TextBox Grid.Row="1" Grid.Column="1" x:Name="GameplayModelTextBox" TextChanged="GameplayField_Changed"/>
+                </Grid>
+
+                <CheckBox x:Name="GameplayFixedPositionCheckBox" Content="Use fixed HZB source position"
+                          Click="GameplayField_Changed"/>
+                <Grid x:Name="GameplayPositionPanel" ColumnDefinitions="145,*,*,*" ColumnSpacing="4">
+                  <TextBlock Text="Source position X/Y/Z" VerticalAlignment="Center"/>
+                  <TextBox Grid.Column="1" x:Name="GameplayPositionXTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBox Grid.Column="2" x:Name="GameplayPositionYTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBox Grid.Column="3" x:Name="GameplayPositionZTextBox" TextChanged="GameplayField_Changed"/>
+                </Grid>
+
+                <Grid x:Name="GameplayLightningPanel" ColumnDefinitions="145,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="4">
+                  <TextBlock Text="Cycle duration (ms)" VerticalAlignment="Center"/><TextBox Grid.Column="1" x:Name="GameplayDurationTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="1" Text="Sweep angle (rad)" VerticalAlignment="Center"/><TextBox Grid.Row="1" Grid.Column="1" x:Name="GameplaySweepTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="2" Text="Vertical range (rad)" VerticalAlignment="Center"/><TextBox Grid.Row="2" Grid.Column="1" x:Name="GameplayVerticalRangeTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="3" Text="Vertical base (rad)" VerticalAlignment="Center"/><TextBox Grid.Row="3" Grid.Column="1" x:Name="GameplayVerticalBaseTextBox" TextChanged="GameplayField_Changed"/>
+                </Grid>
+
+                <Grid x:Name="GameplayMagnetPanel" ColumnDefinitions="145,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="4">
+                  <TextBlock Text="Pull strength" VerticalAlignment="Center"/><TextBox Grid.Column="1" x:Name="GameplayPullTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="1" Text="Active frame low" VerticalAlignment="Center"/><TextBox Grid.Row="1" Grid.Column="1" x:Name="GameplayFrameLowTextBox" TextChanged="GameplayField_Changed"/>
+                  <TextBlock Grid.Row="2" Text="Active frame high" VerticalAlignment="Center"/><TextBox Grid.Row="2" Grid.Column="1" x:Name="GameplayFrameHighTextBox" TextChanged="GameplayField_Changed"/>
+                </Grid>
+
+                <StackPanel x:Name="GameplayTriggerPanel" Spacing="4">
+                  <TextBlock x:Name="GameplayTriggerLabel" FontWeight="SemiBold"/>
+                  <Grid ColumnDefinitions="145,*,*,*" ColumnSpacing="4">
+                    <TextBlock Text="Trigger position X/Y/Z" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1" x:Name="GameplayTriggerXTextBox" TextChanged="GameplayField_Changed"/>
+                    <TextBox Grid.Column="2" x:Name="GameplayTriggerYTextBox" TextChanged="GameplayField_Changed"/>
+                    <TextBox Grid.Column="3" x:Name="GameplayTriggerZTextBox" TextChanged="GameplayField_Changed"/>
+                  </Grid>
+                  <Grid ColumnDefinitions="145,*" ColumnSpacing="6">
+                    <TextBlock Text="Trigger radius" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1" x:Name="GameplayTriggerRadiusTextBox" TextChanged="GameplayField_Changed"/>
+                  </Grid>
+                </StackPanel>
+
+                <TextBlock x:Name="GameplayLinksLabel" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock x:Name="GameplayAudioLabel" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock x:Name="GameplayOwnershipLabel" FontSize="11" TextWrapping="Wrap" Opacity="0.8"/>
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="5" RowSpacing="5">
+                  <Button Content="Go to Trigger" x:Name="GameplayGoToTriggerButton" Click="GameplayGoToTrigger_Click"/>
+                  <Button Grid.Column="1" Content="Go to Object" x:Name="GameplayGoToObjectButton" Click="GameplayGoToObject_Click"/>
+                  <Button Grid.Row="1" Content="Save HZB" x:Name="GameplaySaveHazardButton" Click="GameplaySaveHazard_Click"/>
+                  <Button Grid.Row="1" Grid.Column="1" Content="Save TRB" x:Name="GameplaySaveTriggerButton" Click="GameplaySaveTrigger_Click"/>
+                </Grid>
+              </StackPanel>
+            </ScrollViewer>
+
+            <Expander Grid.Row="2" Header="Projectile-enabled surfaces">
+              <ListBox x:Name="InteractiveListBox" MaxHeight="135">
+                <ListBox.Styles>
+                  <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="local:ProjectileInteractionEntry">
+                    <StackPanel Margin="2,3" Spacing="1">
+                      <TextBlock Text="{Binding Surface}" FontWeight="Bold"/>
+                      <TextBlock Text="{Binding EventText, StringFormat=Projectile event {0}}" FontSize="11"/>
+                      <TextBlock Text="{Binding TargetText, StringFormat=Targets: {0}}" FontSize="11" TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding AnimationText}" FontSize="11" TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding LinkText, StringFormat=Linked events: {0}}" FontSize="11"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Expander>
+          </Grid>
         </DockPanel>
       </TabItem>
 

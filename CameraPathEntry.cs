@@ -1,6 +1,6 @@
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Linq;
-using LR1Tools.Contracts;
 using Microsoft.Xna.Framework;
 
 namespace LR1TrackEditor
@@ -25,12 +25,13 @@ namespace LR1TrackEditor
         }
         public VertexPTC[] Vertices { get; }
 
-        public CameraPathEntry(TrackPath path)
+        public CameraPathEntry(string name, IEnumerable<System.Numerics.Vector3> positions)
         {
-            Name = path.Name;
-            Detail = "Fly-in camera · read-only · " + path.Nodes.Count + " preview samples";
-            Vertices = path.Nodes.Select(node => new VertexPTC(
-                new Vector3(node.Position.X, node.Position.Y, node.Position.Z), PathColor)).ToArray();
+            Name = name;
+            System.Numerics.Vector3[] nodes = positions?.ToArray() ?? System.Array.Empty<System.Numerics.Vector3>();
+            Detail = "Fly-in camera · read-only · " + nodes.Length + " preview samples";
+            Vertices = nodes.Select(node => new VertexPTC(
+                new Vector3(node.X, node.Y, node.Z), PathColor)).ToArray();
         }
     }
 }

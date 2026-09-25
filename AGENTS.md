@@ -7,14 +7,14 @@ LR1 Track Editor is a visualization and editing tool for Lego Racers track data.
 It is part of a multi-project toolchain and must remain compatible with:
 
 - LibLR1 (canonical file format definitions)
-- LR1Tools (shared contracts/adapters — `LR1Tools.Contracts`, `LR1Tools.Adapters`)
+- LR1Tools scene interchange (`LR1Tools.Scene.Contracts`, `LR1Tools.Scene.Adapters`, and `LR1Tools.Scene.Assembly`)
 - LR1 Binary Editor
 - LR1 Online Mod
 - future Blender/export tools and the wackynack web-based remake
 
 LibLR1 is the source of truth for all file formats and parsing logic. This project consumes LibLR1 and must not redefine shared structures.
 
-The Track Editor depends directly on LibLR1 and LR1Tools. Do not add a dependency on `LR1Tools.EditorCore`; EditorCore is an optional schema-driven editing layer used primarily by the Tag Editor. Track Editor owns its distinct MonoGame rendering, Avalonia UI, and desktop composition-root workflow.
+The Track Editor depends directly on LibLR1 for native formats and on focused LR1Tools scene-interchange libraries for shared projection and assembly. Do not add a dependency on `LR1Tools.EditorCore`; EditorCore is an optional schema-driven editing layer used primarily by the Tag Editor. Track Editor owns its distinct editing commands, MonoGame rendering, Avalonia UI, and desktop composition-root workflow.
 
 For the canonical layered architecture and per-format write policy, see [`docs/architecture.md`](docs/architecture.md). This document sets rules; architecture.md is authoritative for the current shape.
 
@@ -33,16 +33,17 @@ Structural or semantic changes to LibLR1 should be justified by **matched** isle
 
 ---
 
-### 2. Four-Layer Separation of Responsibilities
+### 2. Layered Separation of Responsibilities
 
-The workspace enforces a four-layer split. All four layers must remain loosely coupled:
+The workspace enforces this split:
 
 | Layer | Project | Dependencies allowed |
 |---|---|---|
 | Data | `LibLR1` | (root) |
-| Shared contracts / adapters | `LR1Tools` | LibLR1 |
-| Headless scene | `LR1TrackEditor.Scene` | LibLR1, LR1Tools |
-| Desktop composition + rendering + UI | `LR1TrackEditor` (this project) | LibLR1, LR1Tools, LR1TrackEditor.Scene, MonoGame, Avalonia |
+| Shared scene contracts / adapters | `LR1Tools.Scene.Contracts`, `LR1Tools.Scene.Adapters` | LibLR1 only where native projection requires it |
+| Shared scene assembly | `LR1Tools.Scene.Assembly` | LibLR1, shared contracts/adapters |
+| Track editing / render projection | `LR1TrackEditor.Scene` | LibLR1, shared contracts |
+| Desktop composition + rendering + UI | `LR1TrackEditor` (this project) | LibLR1, shared scene assembly, LR1TrackEditor.Scene, MonoGame, Avalonia |
 
 `LR1TrackEditor.Scene` must not depend on MonoGame, Avalonia, or EditorCore. This is asserted at runtime in `LR1TrackEditor.Scene.Tests/Program.cs::TestAssemblyBoundary` — do not weaken that assertion to work around a coupling issue; fix the coupling.
 
@@ -85,8 +86,8 @@ Future UI refactors should not require rewriting core logic; the Scene layer is 
 
 Matched isledecomp `RaceSession::Initialize` behavior
 → LibLR1 native format documents
-→ LR1Tools read-only projections
-→ `LR1TrackEditor.Scene` document + asset provenance + render inputs
+→ LR1Tools read-only projections and shared scene document/asset provenance
+→ `LR1TrackEditor.Scene` editing commands + render inputs
 → Desktop `Loader` (application composition)
 → `GameView` (MonoGame resources) + Avalonia UI
 
@@ -96,7 +97,7 @@ Do NOT reverse this flow. The Track Editor is never a source of truth for data s
 
 ## Save Policy
 
-Headless document saves use `LR1TrackEditor.Scene.TrackSaveService`; desktop-native edit views use `NativeSaveService`. Both route serialization and candidate reload through LibLR1's registered `FormatInspection` API rather than maintaining format-type dispatch switches.
+Shared scene-document candidate saves use `LR1Tools.Scene.Assembly.TrackSceneDocument`; desktop-native edit views use `NativeSaveService`. Both route serialization and candidate reload through LibLR1's registered `FormatInspection` API rather than maintaining format-type dispatch switches.
 
 Both services follow the atomic-with-backup pattern:
 

@@ -26,6 +26,8 @@
     <ApplicationManifest Condition="'$(UseWindowsDirectX)' == 'true'">app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="'$(UseWindowsDirectX)' == 'true'">Icon.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <RestorePackagesPath>C:\Users\Dust Storm\.nuget\packages</RestorePackagesPath>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
@@ -36,16 +38,16 @@
   <ItemGroup>
     <PackageReference Include="MonoGame.Framework.WindowsDX" Version="3.8.4.1" Condition="'$(UseWindowsDirectX)' == 'true'" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.4.1" Condition="'$(UseWindowsDirectX)' != 'true'" />
-    <PackageReference Include="Avalonia" Version="12.0.4" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.0.4" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.4" />
+    <PackageReference Include="Avalonia" Version="12.1.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\LibLR1\LibLR1.csproj" />
-    <ProjectReference Include="..\LR1Tools\LR1Tools.csproj" />
     <ProjectReference Include="LR1TrackEditor.Scene\LR1TrackEditor.Scene.csproj" />
+    <ProjectReference Include="..\LR1Tools\Scene.Assembly\LR1Tools.Scene.Assembly.csproj" />
   </ItemGroup>
 
   <ItemGroup>

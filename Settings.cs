@@ -1,63 +1,40 @@
 namespace LR1TrackEditor
 {
     using System;
-    using System.CodeDom.Compiler;
-    using System.Configuration;
-    using System.Diagnostics;
     using System.Globalization;
-    using System.Runtime.CompilerServices;
+    using System.IO;
+    using System.Xml.Linq;
     using Microsoft.Xna.Framework;
 
-    [CompilerGenerated, GeneratedCode("Microsoft.VisualStudio.Editors.SettingsDesigner.SettingsSingleFileGenerator", "12.0.0.0")]
-    internal sealed class Settings : ApplicationSettingsBase
+    internal sealed class Settings
     {
         private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
-        private static Settings defaultInstance = ((Settings)Synchronized(new Settings()));
+        private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "LR1TrackEditor.settings.xml");
+        public static bool IsFirstLaunch { get; } = !File.Exists(SettingsPath);
+        private static readonly Settings defaultInstance = Load();
+
+        private Settings()
+        {
+        }
 
         public static Settings Default => defaultInstance;
 
-        [DebuggerNonUserCode, DefaultSettingValue("True"), UserScopedSetting]
-        public bool doTextures
-        {
-            get => (bool)this["doTextures"];
-            set => this["doTextures"] = value;
-        }
+        public bool doTextures { get; set; } = true;
+        public float FoV { get; set; } = 60;
+        public float RenderDistance { get; set; } = 1000;
+        public float FlySpeed { get; set; } = 2;
+        public bool doVertexColors { get; set; } = true;
+        public string BackgroundColorRgb { get; set; } = "100,149,237";
+        public bool doSkybox { get; set; } = true;
+        public bool AutoloadPowerup { get; set; }
+        public bool AutoloadObject { get; set; }
+        public bool ShowConsole { get; set; } = true;
+        public bool GhostPlacing { get; set; } = true;
+        public bool NeedsUpdate { get; set; } = true;
+        public string WindowSize { get; set; } = "1084,637";
 
-        [DefaultSettingValue("60"), DebuggerNonUserCode, UserScopedSetting]
-        public float FoV
-        {
-            get => (float)this["FoV"];
-            set => this["FoV"] = value;
-        }
-
-        [DefaultSettingValue("1000"), DebuggerNonUserCode, UserScopedSetting]
-        public float RenderDistance
-        {
-            get => (float)this["RenderDistance"];
-            set => this["RenderDistance"] = value;
-        }
-
-        [DefaultSettingValue("2"), DebuggerNonUserCode, UserScopedSetting]
-        public float FlySpeed
-        {
-            get => (float)this["FlySpeed"];
-            set => this["FlySpeed"] = value;
-        }
-
-        [UserScopedSetting, DebuggerNonUserCode, DefaultSettingValue("True")]
-        public bool doVertexColors
-        {
-            get => (bool)this["doVertexColors"];
-            set => this["doVertexColors"] = value;
-        }
-
-        // Stored as "R,G,B" string to avoid System.Drawing.Color dependency.
-        [UserScopedSetting, DebuggerNonUserCode, DefaultSettingValue("100,149,237")]
-        public string BackgroundColorRgb
-        {
-            get => (string)this["BackgroundColorRgb"];
-            set => this["BackgroundColorRgb"] = value;
-        }
+        // Retained for compatibility with older callers. It is not currently used.
+        public string Setting { get; set; } = string.Empty;
 
         public Color BackgroundXnaColor
         {
@@ -75,112 +52,6 @@ namespace LR1TrackEditor
                 return Color.CornflowerBlue;
             }
             set => BackgroundColorRgb = value.R.ToString(Ci) + "," + value.G.ToString(Ci) + "," + value.B.ToString(Ci);
-        }
-
-        [UserScopedSetting, DebuggerNonUserCode, DefaultSettingValue("True")]
-        public bool doSkybox
-        {
-            get => (bool)this["doSkybox"];
-            set => this["doSkybox"] = value;
-        }
-
-        [DefaultSettingValue("False"), DebuggerNonUserCode, UserScopedSetting]
-        public bool AutoloadPowerup
-        {
-            get => (bool)this["AutoloadPowerup"];
-            set => this["AutoloadPowerup"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("False")]
-        public bool AutoloadObject
-        {
-            get => (bool)this["AutoloadObject"];
-            set => this["AutoloadObject"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadRacerPaths
-        {
-            get => (bool)this["TrackLoadRacerPaths"];
-            set => this["TrackLoadRacerPaths"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadPowerups
-        {
-            get => (bool)this["TrackLoadPowerups"];
-            set => this["TrackLoadPowerups"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadSkybox
-        {
-            get => (bool)this["TrackLoadSkybox"];
-            set => this["TrackLoadSkybox"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadStartPositions
-        {
-            get => (bool)this["TrackLoadStartPositions"];
-            set => this["TrackLoadStartPositions"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadCheckpoints
-        {
-            get => (bool)this["TrackLoadCheckpoints"];
-            set => this["TrackLoadCheckpoints"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadHazards
-        {
-            get => (bool)this["TrackLoadHazards"];
-            set => this["TrackLoadHazards"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadEmitters
-        {
-            get => (bool)this["TrackLoadEmitters"];
-            set => this["TrackLoadEmitters"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool TrackLoadCollisionGeometry
-        {
-            get => (bool)this["TrackLoadCollisionGeometry"];
-            set => this["TrackLoadCollisionGeometry"] = value;
-        }
-
-        [UserScopedSetting, DebuggerNonUserCode, DefaultSettingValue("True")]
-        public bool ShowConsole
-        {
-            get => (bool)this["ShowConsole"];
-            set => this["ShowConsole"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool GhostPlacing
-        {
-            get => (bool)this["GhostPlacing"];
-            set => this["GhostPlacing"] = value;
-        }
-
-        [DebuggerNonUserCode, UserScopedSetting, DefaultSettingValue("True")]
-        public bool NeedsUpdate
-        {
-            get => (bool)this["NeedsUpdate"];
-            set => this["NeedsUpdate"] = value;
-        }
-
-        // Stored as "W,H" string to avoid System.Drawing.Size dependency.
-        [UserScopedSetting, DebuggerNonUserCode, DefaultSettingValue("1084,637")]
-        public string WindowSize
-        {
-            get => (string)this["WindowSize"];
-            set => this["WindowSize"] = value;
         }
 
         public (int Width, int Height) GetWindowSize()
@@ -202,11 +73,90 @@ namespace LR1TrackEditor
             WindowSize = width.ToString(Ci) + "," + height.ToString(Ci);
         }
 
-        [DebuggerNonUserCode, DefaultSettingValue(""), UserScopedSetting]
-        public string Setting
+        // Kept as a migration hook for the existing startup call. The explicit file
+        // is version-independent, so no provider upgrade is required.
+        public void Upgrade()
         {
-            get => (string)this["Setting"];
-            set => this["Setting"] = value;
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
+            string temporaryPath = SettingsPath + ".tmp";
+            XDocument document = new XDocument(
+                new XElement("settings",
+                    Value("doTextures", doTextures),
+                    Value("FoV", FoV),
+                    Value("RenderDistance", RenderDistance),
+                    Value("FlySpeed", FlySpeed),
+                    Value("doVertexColors", doVertexColors),
+                    Value("BackgroundColorRgb", BackgroundColorRgb),
+                    Value("doSkybox", doSkybox),
+                    Value("AutoloadPowerup", AutoloadPowerup),
+                    Value("AutoloadObject", AutoloadObject),
+                    Value("ShowConsole", ShowConsole),
+                    Value("GhostPlacing", GhostPlacing),
+                    Value("NeedsUpdate", NeedsUpdate),
+                    Value("WindowSize", WindowSize),
+                    Value("Setting", Setting)));
+            document.Save(temporaryPath);
+            File.Move(temporaryPath, SettingsPath, true);
+        }
+
+        private static XElement Value<T>(string name, T value) =>
+            new XElement(name, Convert.ToString(value, Ci));
+
+        private static Settings Load()
+        {
+            Settings settings = new Settings();
+            if (!File.Exists(SettingsPath))
+                return settings;
+
+            try
+            {
+                XElement root = XDocument.Load(SettingsPath).Root;
+                if (root == null)
+                    return settings;
+
+                settings.doTextures = Read(root, "doTextures", settings.doTextures);
+                settings.FoV = Read(root, "FoV", settings.FoV);
+                settings.RenderDistance = Read(root, "RenderDistance", settings.RenderDistance);
+                settings.FlySpeed = Read(root, "FlySpeed", settings.FlySpeed);
+                settings.doVertexColors = Read(root, "doVertexColors", settings.doVertexColors);
+                settings.BackgroundColorRgb = Read(root, "BackgroundColorRgb", settings.BackgroundColorRgb);
+                settings.doSkybox = Read(root, "doSkybox", settings.doSkybox);
+                settings.AutoloadPowerup = Read(root, "AutoloadPowerup", settings.AutoloadPowerup);
+                settings.AutoloadObject = Read(root, "AutoloadObject", settings.AutoloadObject);
+                settings.ShowConsole = Read(root, "ShowConsole", settings.ShowConsole);
+                settings.GhostPlacing = Read(root, "GhostPlacing", settings.GhostPlacing);
+                settings.NeedsUpdate = Read(root, "NeedsUpdate", settings.NeedsUpdate);
+                settings.WindowSize = Read(root, "WindowSize", settings.WindowSize);
+                settings.Setting = Read(root, "Setting", settings.Setting);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Xml.XmlException)
+            {
+                // A damaged or inaccessible settings file falls back to defaults.
+            }
+            return settings;
+        }
+
+        private static T Read<T>(XElement root, string name, T fallback)
+        {
+            string value = root.Element(name)?.Value;
+            if (string.IsNullOrEmpty(value))
+                return fallback;
+            try
+            {
+                return (T)Convert.ChangeType(value, typeof(T), Ci);
+            }
+            catch (FormatException)
+            {
+                return fallback;
+            }
+            catch (OverflowException)
+            {
+                return fallback;
+            }
         }
     }
 }

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using LR1Tools.Contracts;
+using LR1Tools.Scene.Contracts;
 
 namespace LR1TrackEditor.Scene
 {

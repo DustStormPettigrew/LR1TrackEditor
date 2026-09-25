@@ -19,9 +19,9 @@ namespace LR1TrackEditor
         }
 
         public IReadOnlyList<string> StateNames =>
-            (Source.States ?? Array.Empty<Dictionary<string, SKB_Gradient>>())
-                .Where(set => set != null)
-                .SelectMany(set => set.Keys)
+            (Source.StateEntries ?? Array.Empty<SKB_State>())
+                .Where(state => state != null)
+                .Select(state => state.Name)
                 .ToArray();
 
         public string InitialState
@@ -38,26 +38,24 @@ namespace LR1TrackEditor
 
         public SKB_Gradient GetState(string name)
         {
-            foreach (Dictionary<string, SKB_Gradient> set in Source.States ?? Array.Empty<Dictionary<string, SKB_Gradient>>())
-            {
-                if (set != null && name != null && set.TryGetValue(name, out SKB_Gradient value))
-                    return value;
-            }
-            throw new KeyNotFoundException("SKB state was not found: " + name);
+            SKB_State state = FindState(name);
+            if (state.Keyframes == null || state.Keyframes.Length == 0)
+                throw new InvalidOperationException("SKB state has no keyframes: " + name);
+            return state.Keyframes[0];
         }
 
         public void SetState(string name, SKB_Gradient value)
         {
-            foreach (Dictionary<string, SKB_Gradient> set in Source.States ?? Array.Empty<Dictionary<string, SKB_Gradient>>())
-            {
-                if (set != null && name != null && set.ContainsKey(name))
-                {
-                    set[name] = value;
-                    return;
-                }
-            }
-            throw new KeyNotFoundException("SKB state was not found: " + name);
+            SKB_State state = FindState(name);
+            if (state.Keyframes == null || state.Keyframes.Length == 0)
+                throw new InvalidOperationException("SKB state has no keyframes: " + name);
+            state.Keyframes[0] = value ?? throw new ArgumentNullException(nameof(value));
         }
+
+        private SKB_State FindState(string name) =>
+            (Source.StateEntries ?? Array.Empty<SKB_State>())
+                .FirstOrDefault(state => state != null && string.Equals(state.Name, name, StringComparison.Ordinal))
+            ?? throw new System.Collections.Generic.KeyNotFoundException("SKB state was not found: " + name);
 
         public void Save(string path) => Source.Save(path);
     }

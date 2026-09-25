@@ -163,20 +163,6 @@
             float upLength = up.Length();
             Vector3 forwardDir = forwardLength > EPSILON ? forward / forwardLength : Vector3.UnitX;
             Vector3 upDir = upLength > EPSILON ? up / upLength : Vector3.UnitZ;
-            float rightScale = 1f;
-            if (forwardLength > EPSILON && upLength > EPSILON)
-            {
-                rightScale = (forwardLength + upLength) * 0.5f;
-            }
-            else if (forwardLength > EPSILON)
-            {
-                rightScale = forwardLength;
-            }
-            else if (upLength > EPSILON)
-            {
-                rightScale = upLength;
-            }
-
             Vector3 right = Vector3.Cross(upDir, forwardDir);
             if (right.LengthSquared() <= EPSILON)
             {
@@ -186,13 +172,21 @@
             {
                 right.Normalize();
             }
-            right *= rightScale;
+            Vector3 orthoUp = Vector3.Cross(forwardDir, right);
+            if (orthoUp.LengthSquared() <= EPSILON)
+            {
+                orthoUp = Vector3.UnitZ;
+            }
+            else
+            {
+                orthoUp.Normalize();
+            }
 
             Vector3 translation = position?.toXNAVector() ?? Vector3.Zero;
             return new Matrix(
-                forward.X, forward.Y, forward.Z, 0f,
+                forwardDir.X, forwardDir.Y, forwardDir.Z, 0f,
                 right.X, right.Y, right.Z, 0f,
-                up.X, up.Y, up.Z, 0f,
+                orthoUp.X, orthoUp.Y, orthoUp.Z, 0f,
                 translation.X, translation.Y, translation.Z, 1f);
         }
 
@@ -248,15 +242,20 @@
 
         public static void LoadFile(string fileName, int filterIndex)
         {
-            if (fileName.EndsWith("RAB", StringComparison.InvariantCultureIgnoreCase))
+            bool isRab = fileName.EndsWith("RAB", StringComparison.InvariantCultureIgnoreCase);
+            bool isGdb = fileName.EndsWith("GDB", StringComparison.InvariantCultureIgnoreCase);
+            bool isWdb = fileName.EndsWith("WDB", StringComparison.InvariantCultureIgnoreCase);
+            if (!isRab && !isGdb && !isWdb)
+                return;
+
+            game.ClearTrackData();
+            form.ClearEdits(null);
+            form.refreshPWB(false);
+            form.refreshRRB();
+            form.refreshTRB();
+
+            if (isRab)
             {
-                game.ClearTrackData();
-                game.loadedmodel?.vertexbuffer.Dispose();
-                game.loadedmodel?.indexbuffer.Dispose();
-                game.loadedmodel = null;
-                form.refreshPWB(false);
-                form.refreshRRB();
-                form.ClearEdits(null);
                 Loader.ensureGamedir(game, fileName);
                 Loader.loadRAB(game, fileName);
                 game.track = true;
@@ -266,34 +265,13 @@
                 form.staticObjectsToolStripItemChecked = game.wdb != null;
                 form.SetTabControlEnabled(true);
             }
-            else if (fileName.EndsWith("GDB", StringComparison.InvariantCultureIgnoreCase))
+            else if (isGdb)
             {
                 game.pwb = null;
                 form.refreshPWB(false);
                 game.loadModel(fileName);
             }
-            else if (fileName.EndsWith("PWB", StringComparison.InvariantCultureIgnoreCase))
-            {
-                game.pwb = Loader.loadPWB(game, fileName);
-                if (game.pwb is object)
-                {
-                    form.PWBToolStripItemChecked = true;
-                    form.refreshPWB(false);
-                }
-            }
-            else if (fileName.EndsWith("RRB", StringComparison.InvariantCultureIgnoreCase))
-            {
-                if (game.rrbs.Any(rrb => rrb.filepath == fileName))
-                {
-                    // Already loaded — ignore silently on keyboard shortcut path
-                }
-                else
-                {
-                    game.rrbs.Add(Loader.loadRRBFile(fileName));
-                    form.refreshRRB();
-                }
-            }
-            else if (fileName.EndsWith("WDB", StringComparison.InvariantCultureIgnoreCase))
+            else if (isWdb)
             {
                 game.wdb = Loader.loadWDB(game, fileName);
                 form.staticObjectsToolStripItemChecked = true;

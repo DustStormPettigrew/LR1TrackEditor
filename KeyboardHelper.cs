@@ -24,6 +24,7 @@ namespace LR1TrackEditor
 
             if (IsDown(0x57)) keys.Add(Keys.W);
             if (IsDown(0x41)) keys.Add(Keys.A);
+            if (IsDown(0x42)) keys.Add(Keys.B);
             if (IsDown(0x53)) keys.Add(Keys.S);
             if (IsDown(0x44)) keys.Add(Keys.D);
             if (IsDown(0x45)) keys.Add(Keys.E);

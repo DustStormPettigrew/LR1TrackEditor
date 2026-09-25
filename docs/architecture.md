@@ -2,52 +2,79 @@
 
 ## Ownership and dependency boundary
 
-`LR1TrackEditor.Scene` is the headless application layer. It references LibLR1 for native parsing and writing and LR1Tools for read-only scene contracts/adapters. It has no Avalonia, MonoGame, or EditorCore dependency.
+`LR1Tools.Scene.Assembly` is the shared headless scene-document layer. It references LibLR1 for native parsing/writing and the focused LR1Tools contracts/adapters projects. `LR1TrackEditor.Scene` owns Track Editor-specific edit commands, collision and gameplay-interaction presentation, and renderer-neutral render projection. Neither project has an Avalonia, MonoGame, or EditorCore dependency.
 
 ```text
 matched 1999 RaceSession::Initialize behavior
   -> LibLR1 native format documents
-     -> LR1Tools read-only projections
-        -> LR1TrackEditor.Scene document + asset provenance + render inputs
-           -> Loader (application composition)
-              -> GameView/MonoGame resources and Avalonia UI
+     -> LR1Tools scene contracts/adapters
+        -> LR1Tools.Scene.Assembly document + asset provenance
+           -> LR1TrackEditor.Scene edit commands + render inputs
+              -> Loader (application composition)
+                 -> GameView/MonoGame resources and Avalonia UI
 ```
 
 The canonical 1999 RAB consumption contract is matched `D:\Code\LR1\decomp_racers\LEGORacers\src\race\racesession.cpp`, `RaceSession::Initialize` (lines 183-346). The Track Editor enumerates the corresponding LibLR1 `RAB_Track` fields explicitly. Tokens `0x31` and `0x32` remain classified as runtime-unused rather than acquiring speculative names.
 
 LibLR1 owns all binary grammar and serialization. The former Track Editor-local `SKB.cs` token grammar has been removed; `SkyboxView` is only a UI view over `LibLR1.SKB`. No local binary writer or duplicate format constants remain for SKB.
 
-## Headless document
+## Shared headless document
 
-`TrackSceneDocument.Open` performs the following without starting a graphics device or window:
+`LR1Tools.Scene.Assembly.TrackSceneDocument.Open` performs the following without starting a graphics device or window:
 
 - parses the RAB through LibLR1;
 - resolves track, background, collision, gameplay, emitter, trigger-related, animation, material, and NPC-route references;
 - projects reusable scene data through LR1Tools adapters;
 - classifies each observed reference as resolved, missing, skipped, or failed with role, format, source, resolved path, and explanation;
 - retains native LibLR1 documents for explicitly supported edits;
-- exposes `TrackRenderData`, whose vertices, indices, objects, transforms, source paths, and collision flags are renderer-independent;
-- owns command-based undo/redo and dirty-state tracking for headless edits.
+- exposes the neutral scene contract consumed by editor-specific projections;
+- keeps candidate/atomic native save validation next to the assembled native documents.
 
-The desktop `Loader` is the application composition boundary. It opens the headless document and hands its stable `TrackRenderData` to `GameView`; legacy MonoGame resource creation remains isolated on the desktop side and does not enter the headless assembly.
+`LR1TrackEditor.Scene.TrackRenderData` projects the shared scene contract into stable renderer input, while `TrackEditHistory` owns Track Editor-specific undo/redo and dirty state. The desktop `Loader` is the application composition boundary: it opens the shared document, creates render data, and hands that to `GameView`; legacy MonoGame resource creation remains isolated on the desktop side.
 
 ## Supported views and write limits
 
 | Format family | Scene behavior | Write policy |
 |---|---|---|
 | RAB | Canonical track manifest and explicit reference provenance | LibLR1 candidate/atomic save |
-| WDB/WDF, GDB/GDF, BVB | Scene, geometry, collision, object and nested resource projection | WDB object transforms only in the desktop UI; LibLR1 validated atomic save |
+| WDB/WDF, GDB/GDF, BV (.BVB) | Scene, geometry, collision, object and nested resource projection | WDB object transforms only in the desktop UI; LibLR1 validated atomic save |
 | MDB/TDB | Material/texture reference projection | Read-only |
 | MAB/ADB/SDB/BDB | Animation and skeleton provenance | Read-only |
 | SKB | Gradient/state projection and skybox UI | LibLR1 validated atomic save |
 | PWB, SPB, CPB, RRB | Powerups, starts, checkpoints, and AI routes | Position/path edits with LibLR1 validated atomic save |
-| HZB, EMB | Hazard and emitter projection | Read-only |
-| TRB, EVB | Desktop diagnostic views | Read-only |
+| HZB, EMB | Hazard and emitter projection | Source-backed lightning sweep and UFO magnet HZB parameters are editable; executable-defined shield/curse fields and EMB remain read-only |
+| TRB, EVB | Trigger, animation, sound, and relationship views | Gameplay-linked TRB event, position, and radius fields use LibLR1 validated atomic save; EVB remains read-only |
 | Unimplemented RAB references | Recorded with an explicit skipped reason | Read-only |
 
 Headless and desktop saves route serialization and candidate reload through LibLR1's registered `FormatInspection` API. Both write and reload a same-directory candidate before replacing the destination. Existing destinations receive a one-time `.bak`. A failed candidate write or reload cannot replace the source.
 
+The Gameplay tab binds the shared shortcut-interaction projection back to its native HZB entry and resolved MAIN/ENVIRON TRB trigger. Lightning sweep duration, angle, vertical range/base, tracked model or fixed source, UFO pull strength and activation window, and linked trigger volumes update the viewport preview immediately. Linked WDB objects remain editable through the existing object tabs. Shield-passage wiring and curse drop positions are displayed with their collision, presentation, effect, and audio relationships but stay read-only because those values are owned by matched executable behavior rather than a native track payload. EVB/SBK audio associations are likewise informative until their owning formats have a dedicated safe editor.
+
 ## Verification
+
+### Collision and trigger display
+
+The desktop loader reads the RAB's `TriggerModelName` WDB once. `CollisionWorldName`,
+`TriggerWorldName`, and `ExtraTriggerWorldName` identify bounded entities within that
+database, not additional files to load. This follows matched 1999
+`RaceSession::LoadDatabases` (`racesession.cpp`, `0x00432e20`). Each WDB instance keeps
+its transform; shared Bounding Volume assets do not cause instances to be discarded or duplicated.
+
+`TrackCollisionDisplay` supplies renderer-independent display roles. Collision Geometry
+shows physical geometry (orange). Checkpoint Meshes and Trigger Volumes shows the
+checkpoint world and event/trigger Bounding Volumes: CPB-bound surfaces are magenta, other surfaces
+are cyan, and selected/linked checkpoints remain white. CPB material bindings follow
+table order, as in matched `RaceSession::BindCheckpointMaterials` (`0x00435e70`).
+The CPB vector and MAIN/ENVIRON TRB controls remain separate.
+
+An unbound Bounding Volume whose materials are all non-solid event/finish surfaces is also displayed
+as a trigger. This is an editor presentation fallback, not a claim that the engine binds
+that entity: retail RaceC0R0 names `strtlne` in its RAB but has a `startfin` WDB entity
+whose `rkstan` material is a non-solid touch-event surface. Solid event-bearing doors,
+mixed meshes, plain pass-through surfaces, and unknown roles stay in collision display.
+LibLR1 remains the parser and owner of these RAB/WDB/TMB fields.
+
+### Checks
 
 Run the deterministic headless checks:
 

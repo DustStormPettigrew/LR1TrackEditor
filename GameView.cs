@@ -5,7 +5,8 @@
     using Microsoft.Xna.Framework;
     using Microsoft.Xna.Framework.Graphics;
     using Microsoft.Xna.Framework.Input;
-    using LR1TrackEditor.Scene;
+using LR1TrackEditor.Scene;
+using LR1Tools.Scene.Assembly;
     using System;
     using System.Collections.Generic;
     using System.Globalization;
@@ -49,13 +50,15 @@
         public bool doDrawStaticObj = false;
         public bool doDrawAnimObj = false;
         public bool doDrawCollision = false;
-        public bool doDrawCheckpointCollision = true;
+        public bool doDrawCheckpointCollision = !LR1TrackEditor.Settings.IsFirstLaunch;
+        public bool doDrawTriggerCollision = !LR1TrackEditor.Settings.IsFirstLaunch;
         public bool doDrawSPB = true;
         public bool doDrawCPB = true;
         public bool doDrawHZB = true;
         public bool doDrawEMB = true;
         public bool doDrawEnvironmentTRB = true;
         public bool doDrawMainTRB = true;
+		public bool doDrawTargetPoints = true;
         public LR1TrackEditor.Model loadedmodel = null;
         public string currentGDBfile = "";
         public string currentPWBfile = "";
@@ -64,6 +67,7 @@
         public string currentSKBfile = "";
         public string currentSPBfile = "";
         public string currentCPBfile = "";
+        public string currentHZBfile = "";
         public Dictionary<string, Material> materials = new Dictionary<string, Material>();
         public Dictionary<string, LR1TrackEditor.Model> models = new Dictionary<string, LR1TrackEditor.Model>();
         public string currentmatfile = "";
@@ -84,6 +88,7 @@
         public EVB evb = null;
         public TRB environmentTriggerFile = null;
         public TRB mainTriggerFile = null;
+		public TGB targetPointFile = null;
         public List<EMB> embs = new List<EMB>();
         public List<LoadedEmitterDefinition> emitterDefinitions = new List<LoadedEmitterDefinition>();
         public List<CollisionModelInstance> collisionModels = new List<CollisionModelInstance>();
@@ -92,7 +97,6 @@
         public Dictionary<WDB, List<LoadedMabDefinition>> sceneMabs = new Dictionary<WDB, List<LoadedMabDefinition>>();
         public Dictionary<WDB, List<LoadedAdbDefinition>> sceneAdbs = new Dictionary<WDB, List<LoadedAdbDefinition>>();
         public Dictionary<WDB, List<LoadedSdbDefinition>> sceneSdbs = new Dictionary<WDB, List<LoadedSdbDefinition>>();
-        private readonly HashSet<string> animationDiagnosticKeys = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
         public List<AnimatedObjectEntry> animatedObjects = new List<AnimatedObjectEntry>();
         public List<SceneObjectEntry> sceneObjects = new List<SceneObjectEntry>();
         public Dictionary<string, AnimatedObjectPlayback> animatedObjectPlaybacks = new Dictionary<string, AnimatedObjectPlayback>(StringComparer.InvariantCultureIgnoreCase);
@@ -103,6 +107,7 @@
         public string gamedir = "";
         public string currentEnvironmentTriggerPath = "";
         public string currentMainTriggerPath = "";
+		public string currentTargetPointPath = "";
         public IntPtr drawsurface = IntPtr.Zero;
         private IntPtr m_pendingSurface = IntPtr.Zero;
         private int m_pendingSurfaceWidth;
@@ -126,6 +131,7 @@
         public int selectedStartPositionKey = -1;
         public int selectedCheckpointIndex = -1;
         public string selectedSceneObjectId = string.Empty;
+        public GameplayInteractionBinding selectedGameplayInteraction = null;
         private float totalElapsedSeconds = 0f;
 
         public GameView()
@@ -348,7 +354,7 @@
             }
             this.DrawSelectedSceneObjectBounds();
             CollisionModelInstance[] collisionModelSnapshot = this.collisionModels.ToArray();
-            if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision))
+            if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision || this.doDrawTriggerCollision))
             {
                 RasterizerState previousRasterizerState = base.GraphicsDevice.RasterizerState;
                 DepthStencilState previousDepthStencilState = base.GraphicsDevice.DepthStencilState;
@@ -362,6 +368,12 @@
                 {
                     ambientcolor = Microsoft.Xna.Framework.Color.Magenta,
                     diffusecolor = Microsoft.Xna.Framework.Color.Magenta,
+                    alpha = 255
+                };
+                Material auxiliaryCheckpointTriggerMaterial = new Material
+                {
+                    ambientcolor = Microsoft.Xna.Framework.Color.Cyan,
+                    diffusecolor = Microsoft.Xna.Framework.Color.Cyan,
                     alpha = 255
                 };
                 Material selectedCheckpointCollisionMaterial = new Material
@@ -386,21 +398,21 @@
                 base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
                 foreach (CollisionModelInstance collisionModel in collisionModelSnapshot)
                 {
-                    bool isCheckpointTrigger = collisionModel?.IsCheckpointTrigger == true;
-                    if ((isCheckpointTrigger && !this.doDrawCheckpointCollision) ||
-                        (!isCheckpointTrigger && !this.doDrawCollision))
+                    if (collisionModel == null || !TrackCollisionDisplay.IsVisible(collisionModel.Role,
+                        this.doDrawCollision, this.doDrawCheckpointCollision, this.doDrawTriggerCollision))
                     {
                         continue;
                     }
 
-                    if (isCheckpointTrigger)
+                    if (collisionModel.Role != TrackCollisionRole.Collision)
                     {
                         Dictionary<string, Material> checkpointMaterialOverrides = new Dictionary<string, Material>(StringComparer.InvariantCultureIgnoreCase);
                         foreach (ModelPart part in collisionModel.Model?.parts ?? Enumerable.Empty<ModelPart>())
                         {
-                            Material partMaterial = checkpointCollisionMaterial;
-                            if (int.TryParse(part.material, NumberStyles.Integer, CultureInfo.InvariantCulture, out int checkpointIndex))
+                            Material partMaterial = auxiliaryCheckpointTriggerMaterial;
+                            if (part.material != null && collisionModel.CheckpointBindings.TryGetValue(part.material, out int checkpointIndex))
                             {
+                                partMaterial = checkpointCollisionMaterial;
                                 if (this.selectedViewerObject == ViewerSelectionType.Checkpoint && checkpointIndex == this.selectedCheckpointIndex)
                                 {
                                     partMaterial = selectedCheckpointCollisionMaterial;
@@ -516,15 +528,25 @@
                 DrawPositionMarkers(positions, new Microsoft.Xna.Framework.Color(255, 50, 50), 6f);
             }
 
+            if (this.selectedGameplayInteraction != null)
+            {
+                DrawGameplayInteractionPreview(this.selectedGameplayInteraction);
+            }
+
             if (this.environmentTriggerFile != null && this.doDrawEnvironmentTRB)
             {
-                DrawTriggers(this.environmentTriggerFile, "ENVIRON", Microsoft.Xna.Framework.Color.Red, 7f);
+                DrawTriggers(this.environmentTriggerFile, "ENVIRON", new Microsoft.Xna.Framework.Color(128, 128, 128), 7f);
             }
 
             if (this.mainTriggerFile != null && this.doDrawMainTRB)
             {
-                DrawTriggers(this.mainTriggerFile, "MAIN", Microsoft.Xna.Framework.Color.Red, 7f);
+                DrawTriggers(this.mainTriggerFile, "MAIN", new Microsoft.Xna.Framework.Color(128, 128, 128), 7f);
             }
+
+			if (this.targetPointFile != null && this.doDrawTargetPoints)
+			{
+				DrawTargetPoints(this.targetPointFile, "TGB", Microsoft.Xna.Framework.Color.Red, 7f);
+			}
 
             // Draw EMB emitter positions and textured billboards when supported.
             LoadedEmitterDefinition[] emitterDefinitionSnapshot = this.emitterDefinitions.ToArray();
@@ -639,6 +661,57 @@
                 base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, lines.ToArray(), 0, lines.Count / 2, VertexPTC.VertexDeclaration);
             }
         }
+
+        private void DrawGameplayInteractionPreview(GameplayInteractionBinding binding)
+        {
+            GameplayInteractionPreview preview = GameplayInteractionPreviewBuilder.Build(
+                binding,
+                ResolveGameplayObjectPosition,
+                this.totalElapsedSeconds);
+            Microsoft.Xna.Framework.Color color = PulseColor(new Microsoft.Xna.Framework.Color(90, 235, 255), this.totalElapsedSeconds);
+            DrawPositionMarkers(preview.Points.Select(ToXnaVector).ToList(), color, 11f);
+            foreach (GameplayPreviewRing ring in preview.Rings)
+            {
+                DrawRadiusRing(ToXnaVector(ring.Center), ring.Radius, color);
+            }
+            if (preview.Lines.Count == 0) return;
+
+            List<VertexPTC> vertices = new List<VertexPTC>(preview.Lines.Count * 2);
+            foreach (GameplayPreviewLine line in preview.Lines)
+            {
+                vertices.Add(new VertexPTC(ToXnaVector(line.Start), color));
+                vertices.Add(new VertexPTC(ToXnaVector(line.End), color));
+            }
+            PrepareVertexColorEffect();
+            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, vertices.ToArray(), 0, vertices.Count / 2, VertexPTC.VertexDeclaration);
+            }
+        }
+
+        private System.Numerics.Vector3? ResolveGameplayObjectPosition(string objectIdOrName)
+        {
+            if (string.IsNullOrWhiteSpace(objectIdOrName)) return null;
+            SceneObjectEntry entry = this.sceneObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, objectIdOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.ObjectName, objectIdOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.ModelName, objectIdOrName, StringComparison.OrdinalIgnoreCase));
+            if (entry != null)
+            {
+                Matrix world = GetSceneObjectWorldMatrix(entry);
+                return new System.Numerics.Vector3(world.Translation.X, world.Translation.Y, world.Translation.Z);
+            }
+
+            LR1Tools.Scene.Contracts.TrackObject projected = this.sceneDocument?.Scene?.Objects.FirstOrDefault(item =>
+                string.Equals(item.Id, objectIdOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Name, objectIdOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.SourceId, objectIdOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.SourceName, objectIdOrName, StringComparison.OrdinalIgnoreCase));
+            return projected?.Transform.Position;
+        }
+
+        private static Vector3 ToXnaVector(System.Numerics.Vector3 value) => new Vector3(value.X, value.Y, value.Z);
 
         private static VertexPTC[] BuildPulsedPathPoints(List<VertexPTC> points, Microsoft.Xna.Framework.Color baseColor, float seconds)
         {
@@ -895,6 +968,22 @@
                     Microsoft.Xna.Framework.Color.White, markerSize + 2f);
             }
         }
+
+		private void DrawTargetPoints(TGB targetFile, string source, Microsoft.Xna.Framework.Color color, float markerSize)
+		{
+			if (targetFile?.Targets == null) return;
+			List<Vector3> positions = new List<Vector3>();
+			for (int i = 0; i < targetFile.Targets.Length; i++)
+			{
+				TGB_Trigger target = targetFile.Targets[i];
+				if (target?.Position == null) continue;
+				Vector3 position = target.Position.toXNAVector();
+				positions.Add(position);
+				if (IsTriggerSelected(source, i))
+					DrawPositionMarkers(new List<Vector3> { position }, Microsoft.Xna.Framework.Color.White, markerSize + 2f);
+			}
+			DrawPositionMarkers(positions, color, markerSize);
+		}
 
         private bool IsTriggerSelected(string source, int index) =>
             this.selectedTriggerIndex == index && string.Equals(this.selectedTriggerSource, source, StringComparison.OrdinalIgnoreCase);
@@ -1340,7 +1429,9 @@
                 {
                     PWB_ColorBrick item = new PWB_ColorBrick(position, 0x2a);
                     this.pwb.ColorBricks.Add(item);
-                    this.form.MarkPwbEdited();
+                    this.form.RecordAppliedEdit("PWB", this.pwb, this.currentPWBfile, "Add powerup",
+                        () => this.pwb.ColorBricks.Add(item),
+                        () => this.pwb.ColorBricks.Remove(item));
                 }
                 if (!keepplacing)
                 {
@@ -1354,10 +1445,12 @@
             if (this.currentRABfile != "")
             {
                 string rabpath = this.currentRABfile;
+                this.form.ClearEdits(null);
                 this.ClearTrackData();
                 this.form.refreshPWB(false);
                 this.form.refreshRRB();
                 this.form.refreshTRB();
+                Loader.ensureGamedir(this, rabpath);
                 Loader.loadRAB(this, rabpath);
                 this.track = true;
                 this.form.refreshSKB();
@@ -1497,6 +1590,106 @@
             return null;
         }
 
+        public Action CaptureViewerDragEdit()
+        {
+            if (pwb != null && SelectedBrickIndices.Count > 0)
+            {
+                var selected = SelectedBrickIndices.Select((index, selection) =>
+                {
+                    bool colored = SelectedBricksColored[selection];
+                    PWB_ColorBrick color = colored ? pwb.ColorBricks[index] : null;
+                    PWB_WhiteBrick white = colored ? null : pwb.WhiteBricks[index];
+                    LRVector3 position = colored ? color.Position : white.Position;
+                    return (color, white, Before: new Vector3(position.X, position.Y, position.Z));
+                }).ToArray();
+                var asset = pwb;
+                string path = currentPWBfile;
+                return () =>
+                {
+                    Vector3[] after = selected.Select(item =>
+                    {
+                        LRVector3 position = item.color?.Position ?? item.white.Position;
+                        return new Vector3(position.X, position.Y, position.Z);
+                    }).ToArray();
+                    if (selected.Select((item, index) => item.Before != after[index]).All(changed => !changed)) return;
+                    void Set(bool useAfter)
+                    {
+                        for (int index = 0; index < selected.Length; index++)
+                        {
+                            Vector3 value = useAfter ? after[index] : selected[index].Before;
+                            LRVector3 position = new LRVector3(value.X, value.Y, value.Z);
+                            if (selected[index].color != null) selected[index].color.Position = position;
+                            else selected[index].white.Position = position;
+                        }
+                    }
+                    form.RecordAppliedEdit("PWB", asset, path, "Move powerups", () => Set(true), () => Set(false));
+                };
+            }
+            if (editingRRBindex >= 0 && editingRRBindex < rrbs.Count && selectedRRBPointIndex != -1)
+            {
+                RRBFile route = rrbs[editingRRBindex];
+                RRBFile.PositionState before = route.CapturePositionState();
+                return () =>
+                {
+                    RRBFile.PositionState after = route.CapturePositionState();
+                    if (before.SameAs(after)) return;
+                    form.RecordAppliedEdit("RRB", route.rrbfile, route.filepath, "Move route point",
+                        () => route.RestorePositionState(after), () => route.RestorePositionState(before));
+                };
+            }
+            if (selectedViewerObject == ViewerSelectionType.StartPosition &&
+                spb?.StartPositions?.TryGetValue(selectedStartPositionKey, out SPB_StartPosition start) == true)
+            {
+                SPB asset = spb;
+                string path = currentSPBfile;
+                Vector3 before = start.Position.toXNAVector();
+                return () =>
+                {
+                    Vector3 after = start.Position.toXNAVector();
+                    if (before == after) return;
+                    void Set(Vector3 position) => start.Position = new LRVector3(position.X, position.Y, position.Z);
+                    form.RecordAppliedEdit("SPB", asset, path, "Move start position", () => Set(after), () => Set(before));
+                };
+            }
+            if (selectedViewerObject == ViewerSelectionType.Checkpoint && cpb?.Checkpoints != null &&
+                selectedCheckpointIndex >= 0 && selectedCheckpointIndex < cpb.Checkpoints.Length)
+            {
+                CPB asset = cpb;
+                string path = currentCPBfile;
+                CPB_Checkpoint checkpoint = cpb.Checkpoints[selectedCheckpointIndex];
+                Vector3 before = checkpoint.Location.toXNAVector();
+                return () =>
+                {
+                    Vector3 after = checkpoint.Location.toXNAVector();
+                    if (before == after) return;
+                    void Set(Vector3 position) => checkpoint.Location = new LRVector3(position.X, position.Y, position.Z);
+                    form.RecordAppliedEdit("CPB", asset, path, "Move checkpoint", () => Set(after), () => Set(before));
+                };
+            }
+            if (selectedViewerObject == ViewerSelectionType.SceneObject)
+            {
+                string objectId = selectedSceneObjectId;
+                SceneObjectEntry entry = GetSelectedSceneObject();
+                Vector3? before = GetSceneObjectPosition(objectId);
+                if (entry == null || before == null) return null;
+                WDB asset = entry.Scene;
+                string path = GetScenePath(asset);
+                return () =>
+                {
+                    Vector3? after = GetSceneObjectPosition(objectId);
+                    if (after == null || before.Value == after.Value) return;
+                    void Set(Vector3 position)
+                    {
+                        Vector3? current = GetSceneObjectPosition(objectId);
+                        if (current != null) MoveSceneObject(objectId, position - current.Value);
+                    }
+                    form.RecordAppliedEdit("WDB", asset, path, "Move scene object",
+                        () => Set(after.Value), () => Set(before.Value));
+                };
+            }
+            return null;
+        }
+
         public void ApplyViewerDragDelta(int axis, float delta)
         {
             if (this.editingRRBindex >= 0 &&
@@ -1518,7 +1711,6 @@
                 }
 
                 this.rrbs[this.editingRRBindex].MoveEditablePoint(this.selectedRRBPointIndex, move);
-                this.form.MarkEdited("RRB");
                 this.form.RefreshSelectedRrbNode();
             }
             else if (this.selectedViewerObject == ViewerSelectionType.StartPosition &&
@@ -1539,7 +1731,6 @@
                     position.Z += delta;
                 }
                 this.spb.StartPositions[this.selectedStartPositionKey].Position = position;
-                this.form.MarkEdited("SPB");
             }
             else if (this.selectedViewerObject == ViewerSelectionType.Checkpoint &&
                      this.cpb?.Checkpoints != null &&
@@ -1560,7 +1751,6 @@
                     position.Z += delta;
                 }
                 this.cpb.Checkpoints[this.selectedCheckpointIndex].Location = position;
-                this.form.MarkEdited("CPB");
             }
             else if (this.selectedViewerObject == ViewerSelectionType.SceneObject)
             {
@@ -1579,7 +1769,6 @@
                 }
 
                 this.MoveSceneObject(this.selectedSceneObjectId, move);
-                this.form.MarkEdited("WDB");
             }
         }
 
@@ -1933,7 +2122,7 @@
                         }
                     }
 
-                    if (entry.AvailableAnimations.Count == 0)
+                    if (entry.AvailableAnimations.Count == 0 && linkedSdb?.Source?.Nodes?.Count is not > 0)
                     {
                         return;
                     }
@@ -2130,464 +2319,21 @@
             return overrides.Count == 0 ? null : overrides;
         }
 
-        private static Quaternion ToXnaAnimationQuaternion(LRQuaternion rotation)
-        {
-            if (rotation == null)
-            {
-                return Quaternion.Identity;
-            }
-
-            Quaternion quaternion = new Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W);
-            if (quaternion.LengthSquared() <= 0f)
-            {
-                return Quaternion.Identity;
-            }
-
-            // LR1 quaternion winding is inverted relative to the XNA transform usage here.
-            return Quaternion.Conjugate(Quaternion.Normalize(quaternion));
-        }
-
-        private static Quaternion ToXnaBindQuaternion(LRQuaternion rotation)
-        {
-            if (rotation == null)
-            {
-                return Quaternion.Identity;
-            }
-
-            Quaternion quaternion = new Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W);
-            return quaternion.LengthSquared() <= 0f ? Quaternion.Identity : Quaternion.Normalize(quaternion);
-        }
-
-        private static float NormalizeAnimationFrameTime(float frameTime, int logicalFrameCount)
-        {
-            int frameCount = Math.Max(logicalFrameCount, 1);
-            if (frameCount <= 1)
-            {
-                return 0f;
-            }
-
-            float normalized = frameTime % frameCount;
-            if (normalized < 0f)
-            {
-                normalized += frameCount;
-            }
-
-            return normalized;
-        }
-
-        private static bool TryGetAdbSampleRange(int[] timeOffsets, int startOffset, int sampleLength, float frameTime, int logicalFrameCount, bool loop, out int lowerIndex, out int upperIndex, out float interpolationAmount)
-        {
-            lowerIndex = 0;
-            upperIndex = 0;
-            interpolationAmount = 0f;
-
-            if (sampleLength <= 0)
-            {
-                return false;
-            }
-
-            if (sampleLength == 1)
-            {
-                return true;
-            }
-
-            float normalizedFrameTime = loop
-                ? NormalizeAnimationFrameTime(frameTime, logicalFrameCount)
-                : MathHelper.Clamp(frameTime, 0f, Math.Max(logicalFrameCount - 1, 0));
-
-            if (timeOffsets == null || startOffset < 0 || startOffset >= timeOffsets.Length)
-            {
-                float clampedSampleTime = loop
-                    ? NormalizeAnimationFrameTime(frameTime, sampleLength)
-                    : MathHelper.Clamp(frameTime, 0f, sampleLength - 1);
-                lowerIndex = Math.Min(Math.Max((int)Math.Floor(clampedSampleTime), 0), sampleLength - 1);
-                upperIndex = loop
-                    ? (lowerIndex + 1) % sampleLength
-                    : Math.Min(lowerIndex + 1, sampleLength - 1);
-                interpolationAmount = MathHelper.Clamp(clampedSampleTime - lowerIndex, 0f, 1f);
-                if (upperIndex == lowerIndex)
-                {
-                    interpolationAmount = 0f;
-                }
-
-                return true;
-            }
-
-            int clampedLength = Math.Min(sampleLength, timeOffsets.Length - startOffset);
-            if (clampedLength <= 0)
-            {
-                return false;
-            }
-
-            if (clampedLength == 1)
-            {
-                return true;
-            }
-
-            int firstTime = timeOffsets[startOffset];
-            if (normalizedFrameTime <= firstTime)
-            {
-                if (!loop || normalizedFrameTime == firstTime)
-                {
-                    return true;
-                }
-
-                int lastIndex = clampedLength - 1;
-                int lastTime = timeOffsets[startOffset + lastIndex];
-                float wrappedTime = normalizedFrameTime + logicalFrameCount;
-                float span = (firstTime + logicalFrameCount) - lastTime;
-                if (span <= 0f)
-                {
-                    lowerIndex = lastIndex;
-                    upperIndex = 0;
-                    return true;
-                }
-
-                lowerIndex = lastIndex;
-                upperIndex = 0;
-                interpolationAmount = MathHelper.Clamp((wrappedTime - lastTime) / span, 0f, 1f);
-                return true;
-            }
-
-            for (int i = 0; i < clampedLength - 1; i++)
-            {
-                int currentTime = timeOffsets[startOffset + i];
-                int nextTime = timeOffsets[startOffset + i + 1];
-                if (normalizedFrameTime > nextTime)
-                {
-                    continue;
-                }
-
-                lowerIndex = i;
-                upperIndex = i + 1;
-                int span = nextTime - currentTime;
-                if (span > 0)
-                {
-                    interpolationAmount = MathHelper.Clamp((normalizedFrameTime - currentTime) / span, 0f, 1f);
-                }
-
-                return true;
-            }
-
-            lowerIndex = clampedLength - 1;
-            upperIndex = lowerIndex;
-            interpolationAmount = 0f;
-
-            if (loop)
-            {
-                int lastTime = timeOffsets[startOffset + lowerIndex];
-                float span = (firstTime + logicalFrameCount) - lastTime;
-                if (span > 0f)
-                {
-                    upperIndex = 0;
-                    float wrappedTime = normalizedFrameTime < lastTime
-                        ? normalizedFrameTime + logicalFrameCount
-                        : normalizedFrameTime;
-                    interpolationAmount = MathHelper.Clamp((wrappedTime - lastTime) / span, 0f, 1f);
-                }
-            }
-
-            return true;
-        }
-
-        private static bool TrySampleAdbPosition(ADB adb, ADB_Pointer pointer, float frameTime, int logicalFrameCount, bool loop, out Vector3 sampledPosition)
-        {
-            sampledPosition = Vector3.Zero;
-            if (adb?.TrackData?.Vertices == null || pointer.PositionKeyCount <= 0)
-            {
-                return false;
-            }
-
-            if (!TryGetAdbSampleRange(adb.TrackData.Keys, pointer.PositionKeyIndex, pointer.PositionKeyCount, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
-            {
-                return false;
-            }
-
-            int lowerDataIndex = pointer.PositionFrameIndex + lowerIndex;
-            int upperDataIndex = pointer.PositionFrameIndex + upperIndex;
-            if (lowerDataIndex < 0 || lowerDataIndex >= adb.TrackData.Vertices.Length ||
-                upperDataIndex < 0 || upperDataIndex >= adb.TrackData.Vertices.Length)
-            {
-                return false;
-            }
-
-            Vector3 lowerPosition = adb.TrackData.Vertices[lowerDataIndex].toXNAVector();
-            Vector3 upperPosition = adb.TrackData.Vertices[upperDataIndex].toXNAVector();
-            sampledPosition = lowerIndex == upperIndex
-                ? lowerPosition
-                : Vector3.Lerp(lowerPosition, upperPosition, interpolationAmount);
-            return true;
-        }
-
-        private static bool TrySampleAdbRotation(ADB adb, ADB_Pointer pointer, float frameTime, int logicalFrameCount, bool loop, out Quaternion sampledRotation)
-        {
-            sampledRotation = Quaternion.Identity;
-            if (adb?.TrackData?.Frames == null || pointer.RotationKeyCount <= 0)
-            {
-                return false;
-            }
-
-            if (!TryGetAdbSampleRange(adb.TrackData.Keys, pointer.RotationKeyIndex, pointer.RotationKeyCount, frameTime, logicalFrameCount, loop, out int lowerIndex, out int upperIndex, out float interpolationAmount))
-            {
-                return false;
-            }
-
-            int lowerDataIndex = pointer.RotationFrameIndex + lowerIndex;
-            int upperDataIndex = pointer.RotationFrameIndex + upperIndex;
-            if (lowerDataIndex < 0 || lowerDataIndex >= adb.TrackData.Frames.Length ||
-                upperDataIndex < 0 || upperDataIndex >= adb.TrackData.Frames.Length)
-            {
-                return false;
-            }
-
-            Quaternion lowerRotation = ToXnaAnimationQuaternion(adb.TrackData.Frames[lowerDataIndex]);
-            Quaternion upperRotation = ToXnaAnimationQuaternion(adb.TrackData.Frames[upperDataIndex]);
-            sampledRotation = lowerIndex == upperIndex
-                ? lowerRotation
-                : Quaternion.Normalize(Quaternion.Slerp(lowerRotation, upperRotation, interpolationAmount));
-            return true;
-        }
-
-        private bool TryGetAnimatedObjectTransform(AnimatedObjectEntry entry, out AnimatedObjectPlayback playback, out ADB adb, out ADB_Meta meta, out float frameTime)
-        {
-            playback = null;
-            adb = null;
-            meta = null;
-            frameTime = 0f;
-
-            if (entry == null ||
-                !this.animatedObjectPlaybacks.TryGetValue(entry.Id, out playback) ||
-                playback.TransformAnimation?.SourceDefinition?.Source == null ||
-                playback.TransformAnimation.Meta == null)
-            {
-                return false;
-            }
-
-            adb = playback.TransformAnimation.SourceDefinition.Source;
-            meta = playback.TransformAnimation.Meta;
-            if (adb.Tracks == null || meta.TrackIndex < 0 || meta.TrackIndex >= adb.Tracks.Length)
-            {
-                return false;
-            }
-
-            frameTime = playback.GetCurrentFrameTime();
-            return true;
-        }
-
         private Matrix GetAnimatedObjectMatrix(AnimatedObjectEntry entry)
         {
-            if (!this.TryGetAnimatedObjectTransform(entry, out AnimatedObjectPlayback playback, out ADB adb, out ADB_Meta meta, out float frameTime))
-            {
-                return entry?.WorldMatrix ?? Matrix.Identity;
-            }
-
-            ADB_Pointer rootPointer = adb.Tracks[meta.TrackIndex];
-            int logicalFrameCount = Math.Max(meta.FrameCount, 1);
-
-            Vector3 animatedPosition = meta.Velocity?.toXNAVector() ?? Vector3.Zero;
-            if (TrySampleAdbPosition(adb, rootPointer, frameTime, logicalFrameCount, playback.Loop, out Vector3 sampledPosition))
-            {
-                animatedPosition += sampledPosition;
-            }
-
-            Quaternion animatedRotation = Quaternion.Identity;
-            if (TrySampleAdbRotation(adb, rootPointer, frameTime, logicalFrameCount, playback.Loop, out Quaternion sampledRotation))
-            {
-                animatedRotation = sampledRotation;
-            }
-
-            Matrix animationMatrix = Matrix.CreateFromQuaternion(animatedRotation) * Matrix.CreateTranslation(animatedPosition);
-            return animationMatrix * entry.WorldMatrix;
+            this.animatedObjectPlaybacks.TryGetValue(entry.Id, out AnimatedObjectPlayback playback);
+            return AnimatedObjectPose.GetEntityWorldMatrix(entry, playback);
         }
 
-        private Dictionary<ushort, Matrix> GetAnimatedBoneTransforms(AnimatedObjectEntry entry)
+        private Dictionary<ushort, Matrix> GetAnimatedBoneTransforms(AnimatedObjectEntry entry, float modelScale)
         {
-            if (!this.TryGetAnimatedObjectTransform(entry, out AnimatedObjectPlayback playback, out ADB adb, out ADB_Meta meta, out float frameTime) ||
-                entry?.SdbDefinition?.Source?.Nodes == null ||
-                entry.SdbDefinition.Source.Nodes.Count == 0)
+            if (entry == null)
             {
                 return null;
             }
 
-            List<KeyValuePair<string, SDB_Bone>> orderedBones = entry.SdbDefinition.Source.Nodes.ToList();
-            Dictionary<string, ushort> boneIndices = new Dictionary<string, ushort>(StringComparer.InvariantCultureIgnoreCase);
-            for (ushort boneIndex = 0; boneIndex < orderedBones.Count; boneIndex++)
-            {
-                boneIndices[orderedBones[boneIndex].Key] = boneIndex;
-            }
-
-            Dictionary<ushort, Matrix> bindWorldTransforms = new Dictionary<ushort, Matrix>();
-            Dictionary<ushort, Matrix> animatedWorldTransforms = new Dictionary<ushort, Matrix>();
-            Dictionary<ushort, Matrix> boneTransforms = new Dictionary<ushort, Matrix>();
-            int logicalFrameCount = Math.Max(meta.FrameCount, 1);
-            for (ushort boneIndex = 0; boneIndex < orderedBones.Count; boneIndex++)
-            {
-                KeyValuePair<string, SDB_Bone> boneEntry = orderedBones[boneIndex];
-                SDB_Bone bone = boneEntry.Value;
-                Quaternion bindLocalRotation = ToXnaBindQuaternion(bone?.Rotation);
-                Vector3 bindLocalPosition = bone?.Position?.toXNAVector() ?? Vector3.Zero;
-                Quaternion animatedLocalRotation = bindLocalRotation;
-                Vector3 animatedLocalPosition = bindLocalPosition;
-
-                int pointerIndex = meta.TrackIndex + boneIndex;
-                if (boneIndex != 0 && pointerIndex >= 0 && pointerIndex < adb.Tracks.Length)
-                {
-                    ADB_Pointer pointer = adb.Tracks[pointerIndex];
-                    if (TrySampleAdbPosition(adb, pointer, frameTime, logicalFrameCount, playback.Loop, out Vector3 sampledPosition))
-                    {
-                        animatedLocalPosition += sampledPosition;
-                    }
-
-                    if (TrySampleAdbRotation(adb, pointer, frameTime, logicalFrameCount, playback.Loop, out Quaternion sampledRotation))
-                    {
-                        animatedLocalRotation = Quaternion.Normalize(bindLocalRotation * sampledRotation);
-                    }
-                }
-
-                Matrix bindLocalTransform = Matrix.CreateFromQuaternion(bindLocalRotation) * Matrix.CreateTranslation(bindLocalPosition);
-                Matrix animatedLocalTransform = Matrix.CreateFromQuaternion(animatedLocalRotation) * Matrix.CreateTranslation(animatedLocalPosition);
-                Matrix parentBindTransform = Matrix.Identity;
-                Matrix parentAnimatedTransform = Matrix.Identity;
-                if (bone != null &&
-                    bone.HasParentNode &&
-                    !string.IsNullOrWhiteSpace(bone.ParentNodeName) &&
-                    boneIndices.TryGetValue(bone.ParentNodeName, out ushort parentBoneIndex) &&
-                    bindWorldTransforms.TryGetValue(parentBoneIndex, out Matrix resolvedParentBindTransform) &&
-                    animatedWorldTransforms.TryGetValue(parentBoneIndex, out Matrix resolvedParentAnimatedTransform))
-                {
-                    parentBindTransform = resolvedParentBindTransform;
-                    parentAnimatedTransform = resolvedParentAnimatedTransform;
-                }
-
-                Matrix bindWorldTransform = bindLocalTransform * parentBindTransform;
-                Matrix animatedWorldTransform = animatedLocalTransform * parentAnimatedTransform;
-                bindWorldTransforms[boneIndex] = bindWorldTransform;
-                animatedWorldTransforms[boneIndex] = animatedWorldTransform;
-
-                Matrix deltaTransform = Matrix.Invert(bindWorldTransform) * animatedWorldTransform;
-                if (boneIndex != 0)
-                {
-                    boneTransforms[boneIndex] = deltaTransform * this.GetAnimatedObjectMatrix(entry);
-                }
-                this.LogPlanePropDiagnosticsOnce(
-                    entry,
-                    boneIndex,
-                    boneEntry.Key,
-                    bone,
-                    pointerIndex >= 0 && pointerIndex < adb.Tracks.Length ? adb.Tracks[pointerIndex] : null,
-                    bindLocalPosition,
-                    bindLocalRotation,
-                    animatedLocalPosition,
-                    animatedLocalRotation,
-                    bindLocalTransform,
-                    animatedLocalTransform,
-                    bindWorldTransform,
-                    animatedWorldTransform,
-                    deltaTransform);
-            }
-
-            return boneTransforms.Count == 0 ? null : boneTransforms;
-        }
-
-        private void LogPlanePropDiagnosticsOnce(
-            AnimatedObjectEntry entry,
-            ushort boneIndex,
-            string boneName,
-            SDB_Bone bone,
-            ADB_Pointer pointer,
-            Vector3 bindLocalPosition,
-            Quaternion bindLocalRotation,
-            Vector3 animatedLocalPosition,
-            Quaternion animatedLocalRotation,
-            Matrix bindLocalTransform,
-            Matrix animatedLocalTransform,
-            Matrix bindWorldTransform,
-            Matrix animatedWorldTransform,
-            Matrix deltaTransform)
-        {
-            if (entry == null ||
-                !string.Equals(entry.ModelName, "aa_plane", StringComparison.InvariantCultureIgnoreCase) ||
-                !string.Equals(boneName, "prop", StringComparison.InvariantCultureIgnoreCase))
-            {
-                return;
-            }
-
-            string diagnosticKey = entry.Id + "::" + boneIndex.ToString(CultureInfo.InvariantCulture);
-            if (!this.animationDiagnosticKeys.Add(diagnosticKey))
-            {
-                return;
-            }
-
-            List<string> partMappings = new List<string>();
-            if (!string.IsNullOrWhiteSpace(entry.ModelName) &&
-                this.models.TryGetValue(entry.ModelName, out LR1TrackEditor.Model model) &&
-                model?.parts != null)
-            {
-                for (int partIndex = 0; partIndex < model.parts.Count; partIndex++)
-                {
-                    ModelPart part = model.parts[partIndex];
-                    if (part != null && part.boneid == boneIndex)
-                    {
-                        partMappings.Add(
-                            "#" + partIndex.ToString(CultureInfo.InvariantCulture) +
-                            " material=" + (part.material ?? "<null>") +
-                            " vertexStart=" + part.vertexstart.ToString(CultureInfo.InvariantCulture) +
-                            " vertexCount=" + part.numvertices.ToString(CultureInfo.InvariantCulture) +
-                            " indexStart=" + part.indexstart.ToString(CultureInfo.InvariantCulture) +
-                            " indexCount=" + part.numindices.ToString(CultureInfo.InvariantCulture));
-                    }
-                }
-            }
-
-            Utils.WriteLine("AA_PLANE prop diagnostics", ConsoleColor.Cyan);
-            Utils.WriteLine("  Entry: " + entry.Id + " object=" + entry.ObjectName + " scene=" + entry.SceneName, ConsoleColor.Cyan);
-            Utils.WriteLine("  Bone: index=" + boneIndex.ToString(CultureInfo.InvariantCulture) + " name=" + boneName + " parent=" + (bone?.ParentNodeName ?? "<none>"), ConsoleColor.Cyan);
-            Utils.WriteLine(
-                "  Pointer: posOffset=" + (pointer?.PositionFrameIndex.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " posLength=" + (pointer?.PositionKeyCount.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " rotOffset=" + (pointer?.RotationFrameIndex.ToString(CultureInfo.InvariantCulture) ?? "<null>") +
-                " rotLength=" + (pointer?.RotationKeyCount.ToString(CultureInfo.InvariantCulture) ?? "<null>"),
-                ConsoleColor.Cyan);
-            Utils.WriteLine("  Bind local pos=" + FormatVector3(bindLocalPosition) + " rot=" + FormatQuaternion(bindLocalRotation), ConsoleColor.Cyan);
-            Utils.WriteLine("  Animated local pos=" + FormatVector3(animatedLocalPosition) + " rot=" + FormatQuaternion(animatedLocalRotation), ConsoleColor.Cyan);
-            Utils.WriteLine("  Bind local matrix=" + FormatMatrix(bindLocalTransform), ConsoleColor.Cyan);
-            Utils.WriteLine("  Animated local matrix=" + FormatMatrix(animatedLocalTransform), ConsoleColor.Cyan);
-            Utils.WriteLine("  Bind world matrix=" + FormatMatrix(bindWorldTransform), ConsoleColor.Cyan);
-            Utils.WriteLine("  Animated world matrix=" + FormatMatrix(animatedWorldTransform), ConsoleColor.Cyan);
-            Utils.WriteLine("  Delta matrix=" + FormatMatrix(deltaTransform), ConsoleColor.Cyan);
-            Utils.WriteLine("  Model parts on bone=" + (partMappings.Count == 0 ? "<none>" : string.Join(" | ", partMappings)), ConsoleColor.Cyan);
-        }
-
-        private static string FormatVector3(Vector3 value)
-        {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "({0:0.######}, {1:0.######}, {2:0.######})",
-                value.X,
-                value.Y,
-                value.Z);
-        }
-
-        private static string FormatQuaternion(Quaternion value)
-        {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "({0:0.######}, {1:0.######}, {2:0.######}, {3:0.######})",
-                value.X,
-                value.Y,
-                value.Z,
-                value.W);
-        }
-
-        private static string FormatMatrix(Matrix value)
-        {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "[[{0:0.######}, {1:0.######}, {2:0.######}, {3:0.######}], [{4:0.######}, {5:0.######}, {6:0.######}, {7:0.######}], [{8:0.######}, {9:0.######}, {10:0.######}, {11:0.######}], [{12:0.######}, {13:0.######}, {14:0.######}, {15:0.######}]]",
-                value.M11, value.M12, value.M13, value.M14,
-                value.M21, value.M22, value.M23, value.M24,
-                value.M31, value.M32, value.M33, value.M34,
-                value.M41, value.M42, value.M43, value.M44);
+            this.animatedObjectPlaybacks.TryGetValue(entry.Id, out AnimatedObjectPlayback playback);
+            return AnimatedObjectPose.Evaluate(entry, playback, modelScale);
         }
 
         private void DrawScene(WDB scene)
@@ -2692,7 +2438,7 @@
                     Matrix worldMatrix = entry == null
                         ? CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp)
                         : this.GetAnimatedObjectMatrix(entry);
-                    Dictionary<ushort, Matrix> boneTransforms = this.GetAnimatedBoneTransforms(entry);
+                    Dictionary<ushort, Matrix> boneTransforms = this.GetAnimatedBoneTransforms(entry, this.models[gdbName].scale);
                     this.models[gdbName].Draw(this, this.basicEffect, worldMatrix, null, this.GetAnimatedMaterialOverrides(entry), boneTransforms);
                 }
             }
@@ -2708,7 +2454,16 @@
                 return;
             }
 
-            model.DrawBoundingBox(this, this.basicEffect, this.GetSceneObjectWorldMatrix(entry));
+            model.DrawBoundingBox(this, this.basicEffect, this.GetSceneObjectWorldMatrix(entry), this.GetSceneObjectBoneTransforms(entry, model));
+        }
+
+        private Dictionary<ushort, Matrix> GetSceneObjectBoneTransforms(SceneObjectEntry entry, Model model)
+        {
+            if (entry.ObjectType != AnimatedObjectType.AnimatedModel)
+                return null;
+            AnimatedObjectEntry animated = this.animatedObjects.FirstOrDefault(item =>
+                string.Equals(item.Id, entry.Id, StringComparison.InvariantCultureIgnoreCase));
+            return this.GetAnimatedBoneTransforms(animated, model.scale);
         }
 
         private Matrix GetSceneObjectWorldMatrix(SceneObjectEntry entry)
@@ -2749,6 +2504,7 @@
             this.evb = null;
             this.environmentTriggerFile = null;
             this.mainTriggerFile = null;
+			this.targetPointFile = null;
             this.skb = null;
             this.skbmesh = null;
             this.embs.Clear();
@@ -2756,7 +2512,7 @@
             this.rrbs.Clear();
             this.currentEnvironmentTriggerPath = string.Empty;
             this.currentMainTriggerPath = string.Empty;
-            this.animationDiagnosticKeys.Clear();
+			this.currentTargetPointPath = string.Empty;
             this.totalElapsedSeconds = 0f;
             foreach (LR1TrackEditor.Model model in this.models.Values)
             {
@@ -2775,12 +2531,29 @@
             this.currentPWBfile = "";
             this.currentWDBfile = "";
             this.currentRABfile = "";
+            this.currentGDBfile = "";
+            this.currentmatfile = "";
             this.currentSKBfile = "";
             this.currentSPBfile = "";
             this.currentCPBfile = "";
+            this.currentHZBfile = "";
+            this.gamedir = "";
             this.editingRRBindex = -1;
             this.selectedRRBPointIndex = -1;
             this.ClearViewerSelection();
+            this.selectedGameplayInteraction = null;
+
+            DisposeModelBuffers(this.loadedmodel);
+            DisposeModelBuffers(this.pupbrick);
+            DisposeModelBuffers(this.puptrail);
+            DisposeModelBuffers(this.enhabrick);
+            DisposeModelBuffers(this.enhatrail);
+            this.loadedmodel = null;
+            this.pupbrick = null;
+            this.puptrail = null;
+            this.enhabrick = null;
+            this.enhatrail = null;
+            this.corematerials.Clear();
         }
 
         public void Select(int mousex, int mousey, bool multiselect)
@@ -2883,13 +2656,15 @@
                     ConsiderTriggerHit(this.environmentTriggerFile, "ENVIRON", input, ref maxValue, ref hitTriggerSource, ref hitTriggerIndex);
                 if (this.doDrawMainTRB)
                     ConsiderTriggerHit(this.mainTriggerFile, "MAIN", input, ref maxValue, ref hitTriggerSource, ref hitTriggerIndex);
+				if (this.doDrawTargetPoints)
+					ConsiderTargetPointHit(this.targetPointFile, "TGB", input, ref maxValue, ref hitTriggerSource, ref hitTriggerIndex);
 
                 foreach (SceneObjectEntry entry in this.sceneObjects)
                 {
                     if (string.IsNullOrWhiteSpace(entry.ModelName) || !this.models.TryGetValue(entry.ModelName, out Model model) || model.parts.Count == 0)
                         continue;
                     Matrix objectMatrix = GetSceneObjectWorldMatrix(entry);
-                    float? hit = input.Intersects(model.boundingbox.Transform(objectMatrix));
+                    float? hit = input.Intersects(model.GetWorldBoundingBox(objectMatrix, this.GetSceneObjectBoneTransforms(entry, model)));
                     if (hit != null && hit.Value < maxValue)
                     {
                         maxValue = hit.Value;
@@ -3073,6 +2848,24 @@
             }
         }
 
+		private static void ConsiderTargetPointHit(TGB targetFile, string source, Ray ray, ref float maxValue, ref string selectedSource, ref int selectedIndex)
+		{
+			if (targetFile?.Targets == null) return;
+			for (int i = 0; i < targetFile.Targets.Length; i++)
+			{
+				TGB_Trigger target = targetFile.Targets[i];
+				if (target?.Position == null) continue;
+				Vector3 position = target.Position.toXNAVector();
+				float? hit = ray.Intersects(new BoundingBox(position - new Vector3(7f), position + new Vector3(7f)));
+				if (hit != null && hit.Value < maxValue)
+				{
+					maxValue = hit.Value;
+					selectedSource = source;
+					selectedIndex = i;
+				}
+			}
+		}
+
         public void ToggleFullscreen()
         {
             Console.WriteLine("Toggling fullscreen");
@@ -3112,19 +2905,19 @@
                 this.brickrotation -= 2f;
             }
             this.totalElapsedSeconds += (float)gameTime.ElapsedGameTime.TotalSeconds;
-            if (this.animatedObjectPlaybacks.Count > 0)
-            {
-                float elapsedSeconds = (float)gameTime.ElapsedGameTime.TotalSeconds;
-                foreach (KeyValuePair<string, AnimatedObjectPlayback> current in this.animatedObjectPlaybacks.ToList())
-                {
-                    current.Value.ElapsedSeconds += elapsedSeconds;
-                    if (current.Value.IsFinished())
-                    {
-                        this.animatedObjectPlaybacks.Remove(current.Key);
-                    }
-                }
-            }
+            this.UpdateAnimatedObjects((float)gameTime.ElapsedGameTime.TotalSeconds);
             base.Update(gameTime);
+        }
+
+        private void UpdateAnimatedObjects(float elapsedSeconds)
+        {
+            foreach (KeyValuePair<string, AnimatedObjectPlayback> current in this.animatedObjectPlaybacks.ToList())
+            {
+                current.Value.ElapsedSeconds += elapsedSeconds;
+                // Keep a completed transform's final pose until Stop/restart; material previews still expire.
+                if (current.Value.IsFinished() && current.Value.TransformAnimation == null)
+                    this.animatedObjectPlaybacks.Remove(current.Key);
+            }
         }
 
         public bool gameFormFocused => this.IsActive;

@@ -66,15 +66,8 @@
                     ModelPart current = enumerator.Current;
                     if (current.visible)
                     {
-                        Matrix partTransform = transform;
-                        if (boneTransforms != null &&
-                            current.boneid != ushort.MaxValue &&
-                            boneTransforms.TryGetValue(current.boneid, out Matrix boneTransform))
-                        {
-                            partTransform = boneTransform;
-                        }
-
-                        basicEffect.World = Matrix.CreateScale(this.scale) * partTransform;
+                        // Skeleton matrices already include model scale at the entity parent.
+                        basicEffect.World = this.GetPartWorldMatrix(current, transform, boneTransforms);
                         if (mat is object)
                         {
                             if ((mat.texture == null) || !game.doTextures)
@@ -146,12 +139,45 @@
             basicEffect.World = Matrix.Identity;
         }
 
-        public void DrawBoundingBox(GameView game, BasicEffect basicEffect, Matrix transform)
+        public Matrix GetPartWorldMatrix(ModelPart part, Matrix transform, Dictionary<ushort, Matrix> boneTransforms = null)
+        {
+            return part.boneid != ushort.MaxValue && boneTransforms != null &&
+                boneTransforms.TryGetValue(part.boneid, out Matrix boneWorld)
+                ? boneWorld : Matrix.CreateScale(this.scale) * transform;
+        }
+
+        public BoundingBox GetWorldBoundingBox(Matrix transform, Dictionary<ushort, Matrix> boneTransforms = null)
+        {
+            if (boneTransforms == null || this.indices == null)
+                return this.boundingbox.Transform(transform);
+
+            Vector3 min = new Vector3(float.PositiveInfinity);
+            Vector3 max = new Vector3(float.NegativeInfinity);
+            bool hasVertex = false;
+            foreach (ModelPart part in this.parts)
+            {
+                if (!part.visible)
+                    continue;
+                Matrix world = this.GetPartWorldMatrix(part, transform, boneTransforms);
+                for (int index = part.indexstart * 3; index < (part.indexstart + part.numindices) * 3; index++)
+                {
+                    int vertexIndex = this.indices[index];
+                    Vector3 local = this.normals ? this.verticesN[vertexIndex].Position : this.verticesC[vertexIndex].Position;
+                    Vector3 position = Vector3.Transform(local, world);
+                    min = Vector3.Min(min, position);
+                    max = Vector3.Max(max, position);
+                    hasVertex = true;
+                }
+            }
+            return hasVertex ? new BoundingBox(min, max) : this.boundingbox.Transform(transform);
+        }
+
+        public void DrawBoundingBox(GameView game, BasicEffect basicEffect, Matrix transform, Dictionary<ushort, Matrix> boneTransforms = null)
         {
             basicEffect.TextureEnabled = false;
             basicEffect.VertexColorEnabled = true;
             List<VertexPTC> input = new List<VertexPTC>();
-            Vector3[] corners = this.boundingbox.Transform(transform).GetCorners();
+            Vector3[] corners = this.GetWorldBoundingBox(transform, boneTransforms).GetCorners();
             input.Add(new VertexPTC(corners[0], Color.White));
             input.AddTwice(new VertexPTC(corners[1], Color.White));
             input.AddTwice(new VertexPTC(corners[2], Color.White));

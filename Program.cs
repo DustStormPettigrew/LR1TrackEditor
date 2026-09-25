@@ -8,8 +8,23 @@ namespace LR1TrackEditor
 
     internal static class Program
     {
+		private static int s_ownedThreadFailure;
+
         [STAThread]
-        private static void Main(string[] args)
+        private static int Main(string[] args)
+        {
+            try
+            {
+                return Run(args);
+            }
+            catch (Exception ex)
+            {
+                LogStartupException(ex);
+                return 1;
+            }
+        }
+
+        private static int Run(string[] args)
         {
             if (OperatingSystem.IsLinux())
                 Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "x11");
@@ -37,7 +52,7 @@ namespace LR1TrackEditor
                 catch (Exception ex)
                 {
                     LogStartupException(ex);
-                    throw;
+                    Interlocked.Exchange(ref s_ownedThreadFailure, 1);
                 }
             });
             avaloniaThread.Name = "Avalonia UI";
@@ -75,6 +90,8 @@ namespace LR1TrackEditor
                 // Signal Avalonia to shut down when the game exits.
                 window.RequestShutdown();
             }
+
+            return Volatile.Read(ref s_ownedThreadFailure);
         }
 
         private static AppBuilder BuildAvaloniaApp()

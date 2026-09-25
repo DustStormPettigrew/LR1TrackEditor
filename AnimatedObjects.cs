@@ -139,7 +139,7 @@ namespace LR1TrackEditor
                     return Math.Max(this.MaterialAnimation?.Speed ?? 0, 1);
                 }
 
-                return Math.Max(this.TransformAnimation?.Meta?.FrameDuration ?? 0, 1);
+                return Math.Max(this.TransformAnimation?.Meta?.FrameDuration ?? 0, 0);
             }
         }
 
@@ -215,6 +215,10 @@ namespace LR1TrackEditor
         public AdbAnimationDefinition TransformAnimation =>
             this.AnimationOption?.TransformAnimation;
 
+        public int FrameCount => this.Loop && this.TransformAnimation?.Meta != null
+            ? Math.Max(this.TransformAnimation.Meta.LoopFrameCount, 1)
+            : Math.Max(this.AnimationOption?.LogicalFrameCount ?? 0, 1);
+
         public float GetCurrentFrameTime()
         {
             if (this.AnimationOption == null)
@@ -222,8 +226,8 @@ namespace LR1TrackEditor
                 return 0f;
             }
 
-            int logicalFrameCount = Math.Max(this.AnimationOption.LogicalFrameCount, 1);
-            float framesPerSecond = Math.Max(this.AnimationOption.Speed, 1);
+            int logicalFrameCount = this.FrameCount;
+            float framesPerSecond = this.AnimationOption.Speed;
             float rawFrame = this.ElapsedSeconds * framesPerSecond;
             if (this.Loop)
             {
@@ -246,8 +250,9 @@ namespace LR1TrackEditor
             }
 
             int logicalFrameCount = Math.Max(this.AnimationOption.LogicalFrameCount, 1);
-            float framesPerSecond = Math.Max(this.AnimationOption.Speed, 1);
-            return this.ElapsedSeconds * framesPerSecond >= logicalFrameCount;
+            float framesPerSecond = this.AnimationOption.Speed;
+            int endFrame = this.TransformAnimation != null ? logicalFrameCount - 1 : logicalFrameCount;
+            return this.ElapsedSeconds * framesPerSecond >= endFrame;
         }
     }
 }

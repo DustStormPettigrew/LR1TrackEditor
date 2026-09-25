@@ -23,9 +23,12 @@
         public static EditorWindow form;
         private static Point dragstart = new Point();
         private static int dragaxis;
+        private static Action pendingDragEdit;
 
         public static void ReleaseViewerInput(GameView game)
         {
+            pendingDragEdit?.Invoke();
+            pendingDragEdit = null;
             game.mouselock = false;
             game.IsMouseVisible = true;
             holdingright = clicked = dragging = justplaced = false;
@@ -180,7 +183,6 @@
                         }
                         num3++;
                     }
-                    form.MarkPwbEdited();
                     form.RefreshSelectedBrickFields();
                 }
                 else
@@ -209,6 +211,21 @@
                 lastscrollvalue = state2.ScrollWheelValue;
                 return;
             }
+
+            KeyboardState keyboardState = KeyboardHelper.GetState();
+            bool controlDown = keyboardState.IsKeyDown(Keys.LeftControl) || keyboardState.IsKeyDown(Keys.RightControl);
+            if (controlDown && isKeyPressed(Keys.O))
+            {
+                form.OpenFileWithWarning();
+            }
+            if (controlDown && isKeyPressed(Keys.B))
+            {
+                form.ToggleBoundingVolumes();
+            }
+            bool undoPressed = isKeyPressed(Keys.Z);
+            bool redoPressed = isKeyPressed(Keys.Y);
+            if (controlDown && undoPressed) form.UndoFromViewer();
+            if (controlDown && redoPressed) form.RedoFromViewer();
 
             bool mouseInViewer = game.GraphicsDevice.Viewport.Bounds.Contains(state2.X, state2.Y) &&
                 MouseHelper.IsPointerOverWindow(game.drawsurface);
@@ -299,6 +316,7 @@
                                 }
                                 else
                                 {
+                                    pendingDragEdit = game.CaptureViewerDragEdit();
                                     Vector3 position = game.GraphicsDevice.Viewport.Unproject(new Vector3((float)state2.X, (float)state2.Y, 0f), game.basicEffect.Projection, game.basicEffect.View, Matrix.Identity);
                                     Vector3 direction = game.GraphicsDevice.Viewport.Unproject(new Vector3((float)state2.X, (float)state2.Y, 1f), game.basicEffect.Projection, game.basicEffect.View, Matrix.Identity) - position;
                                     direction.Normalize();
@@ -334,6 +352,8 @@
                         }
                         if ((state2.LeftButton == ButtonState.Released) && clicked)
                         {
+                            pendingDragEdit?.Invoke();
+                            pendingDragEdit = null;
                             if (!(game.placing || justplaced))
                             {
                                 if (!dragging)
@@ -404,10 +424,6 @@
                     {
                         game.doVertexColors = !game.doVertexColors;
                         form.doVertexColorsChanged(game.doVertexColors);
-                    }
-                    if (!(!state.IsKeyDown(Keys.LeftControl) && !state.IsKeyDown(Keys.RightControl) || !isKeyPressed(Keys.O)) && form.OpenWarning())
-                    {
-                        Utils.OpenFileDialog(1);
                     }
                     if (!(!state.IsKeyDown(Keys.LeftControl) && !state.IsKeyDown(Keys.RightControl) || !isKeyPressed(Keys.R)))
                     {

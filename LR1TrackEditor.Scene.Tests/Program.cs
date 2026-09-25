@@ -6,8 +6,9 @@ using System.Numerics;
 using LibLR1;
 using LibLR1.Inspection;
 using LibLR1.Utils;
-using LR1Tools.Adapters;
-using LR1Tools.Contracts;
+using LR1Tools.Scene.Adapters;
+using LR1Tools.Scene.Contracts;
+using LR1Tools.Scene.Assembly;
 
 namespace LR1TrackEditor.Scene.Tests
 {
@@ -17,6 +18,20 @@ namespace LR1TrackEditor.Scene.Tests
 
         private static int Main(string[] args)
         {
+            if (args.Length > 0 && string.Equals(args[0], "--history-only", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    TestAssetDirtyUndo();
+                    Console.WriteLine("PASS " + s_passed + " edit-history checks");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FAIL after " + s_passed + " checks: " + ex);
+                    return 1;
+                }
+            }
             string rabPath = args.Length > 0
                 ? Path.GetFullPath(args[0])
                 : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
@@ -34,7 +49,11 @@ namespace LR1TrackEditor.Scene.Tests
                 TestAssemblyBoundary();
                 TestAssembly(document);
                 TestGeometry(document);
+                CollisionDisplayChecks.Run(rabPath, args.Length > 1 ? Path.GetFullPath(args[1]) : null, Assert);
+                TestGameplayInteractionProjection(document);
+                TestGameplayInteractionCandidateSaves(document, tempRoot);
                 TestGameplayProjections(document);
+                TestGameplayInteractionEditing();
                 TestAnimations(document);
                 TestFlyInCamera(document);
                 TestRouteProjection(document);
@@ -80,7 +99,7 @@ namespace LR1TrackEditor.Scene.Tests
         private static void TestGeometry(TrackSceneDocument document)
         {
             Assert(document.Assets.Any(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "GDB"), "GDB geometry resolved");
-            Assert(document.Assets.Any(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "BVB"), "BVB geometry resolved");
+            Assert(document.Assets.Any(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "BVB"), "Bounding Volume geometry resolved");
             Assert(document.Scene.Meshes.Count > 0, "scene contains reusable meshes");
             Assert(document.Scene.Meshes.Any(mesh => mesh.IsCollisionMesh), "collision meshes classified");
             Assert(document.Scene.Meshes.Where(mesh => mesh.Vertices.Count > 0).All(mesh => !string.IsNullOrWhiteSpace(mesh.SourcePath)), "mesh provenance retained");
@@ -95,6 +114,22 @@ namespace LR1TrackEditor.Scene.Tests
             Assert(document.Scene.Emitters.Count > 0, "EMB emitters projected");
             Assert(document.Scene.NpcPaths.Count > 0, "RRB paths projected");
             Assert(document.Scene.Gradients.Count > 0, "SKB gradients projected through LibLR1");
+			TrackAssetRecord tmbAsset = document.Assets.FirstOrDefault(asset => asset.Format == "TMB" && asset.Status == TrackAssetStatus.Resolved);
+			if (tmbAsset != null && document.TryGetNativeAsset(tmbAsset.ResolvedPath, out TMB tmb))
+			{
+				int projectileSurfaceCount = tmb.Materials.Values.Count(material => material?.ProjectileEventId.HasValue == true);
+				Assert(document.Scene.ProjectileInteractions.Count == projectileSurfaceCount,
+					"TMB projectile surfaces project into interactive links");
+				Assert(document.Scene.ProjectileTargets.Count == projectileSurfaceCount,
+					"each projectile surface has an imported target marker");
+			}
+            if (!string.IsNullOrWhiteSpace(document.Header.Track.TrackGameplayRef))
+			{
+				Assert(document.Scene.TargetPoints.Count > 0, "RAB TGB target points projected");
+				string tgbPath = document.Assets.First(asset => asset.Format == "TGB" && asset.Status == TrackAssetStatus.Resolved).ResolvedPath;
+				Assert(document.TryGetNativeAsset(tgbPath, out TGB tgb), "native TGB retained for safe editing");
+				Assert(document.Scene.TargetPoints.Count == tgb.Targets.Length, "TGB target-point count preserves native entries");
+			}
 
             string spbPath = document.Assets.First(asset => asset.Format == "SPB" && asset.Status == TrackAssetStatus.Resolved).ResolvedPath;
             Assert(document.TryGetNativeAsset(spbPath, out SPB spb), "native SPB retained for safe editing");
@@ -104,12 +139,138 @@ namespace LR1TrackEditor.Scene.Tests
                 "coordinate projection preserves SPB position");
         }
 
+        private static void TestGameplayInteractionProjection(TrackSceneDocument document)
+        {
+            if (document.Scene.ShortcutInteractions.Count == 0) return;
+            TrackAssetRecord hzbAsset = document.Assets.First(asset => asset.Format == "HZB" && asset.Status == TrackAssetStatus.Resolved);
+            Assert(document.TryGetNativeAsset(hzbAsset.ResolvedPath, out HZB hzb), "gameplay interactions retain their native HZB");
+            TRB environment = LoadReferencedTrigger(document, document.Header.Track.EnvironmentTriggerFileRef, out _);
+            TRB main = LoadReferencedTrigger(document, document.Header.Track.MainTriggerFileRef, out _);
+            IReadOnlyList<GameplayInteractionBinding> bindings = GameplayInteractionBinding.Bind(document.Scene, hzb, environment, main);
+            Assert(bindings.Count == document.Scene.ShortcutInteractions.Count && bindings.All(item => item.Hazard != null),
+                "shared gameplay relationships bind back to editable native HZB entries");
+            Assert(bindings.Where(item => item.Interaction.TriggerObjectIds.Count > 0).All(item => item.Trigger != null),
+                "gameplay relationships bind their resolved native TRB trigger records");
+            Assert(bindings.Where(item => item.CanEditHazard).All(item => item.Trigger != null),
+                "editable hazards fall back to their activation event when the shared trigger projection is absent");
+        }
+
+        private static void TestGameplayInteractionCandidateSaves(TrackSceneDocument document, string tempRoot)
+        {
+            if (document.Scene.ShortcutInteractions.Count == 0) return;
+            TrackAssetRecord hzbAsset = document.Assets.First(asset => asset.Format == "HZB" && asset.Status == TrackAssetStatus.Resolved);
+            document.TryGetNativeAsset(hzbAsset.ResolvedPath, out HZB hzb);
+            TRB environment = null;
+            TRB main = null;
+            environment = LoadReferencedTrigger(document, document.Header.Track.EnvironmentTriggerFileRef, out string environmentPath);
+            main = LoadReferencedTrigger(document, document.Header.Track.MainTriggerFileRef, out string mainPath);
+
+            GameplayInteractionBinding editable = GameplayInteractionBinding.Bind(document.Scene, hzb, environment, main)
+                .FirstOrDefault(item => item.CanEditHazard);
+            if (editable == null) return;
+            if (editable.IsLightning) editable.Hazard.SpinningData.Duration += 1;
+            else if (editable.IsMagnet) editable.Hazard.FlyingParam1 += 1f;
+            string hzbCandidate = Path.Combine(tempRoot, "gameplay.HZB");
+            TrackSaveResult hzbResult = document.SaveCandidate(hzbAsset.ResolvedPath, hzbCandidate);
+            Assert(hzbResult.ReloadValidated && hzbResult.SourceUnchanged && new HZB(hzbCandidate).Entries.Count == hzb.Entries.Count,
+                "edited gameplay HZB saves through LibLR1 and reloads without touching the source");
+
+            if (editable.Trigger == null) return;
+            editable.Trigger.Radius += 1f;
+            string triggerSourcePath = string.Equals(editable.TriggerSource, "MAIN", StringComparison.OrdinalIgnoreCase) ? mainPath : environmentPath;
+            string trbCandidate = Path.Combine(tempRoot, "gameplay.TRB");
+            FormatInspection.WriteRegistered("TRB", string.Equals(editable.TriggerSource, "MAIN", StringComparison.OrdinalIgnoreCase) ? main : environment, trbCandidate);
+            FormatInspectionResult<object> trbResult = FormatInspection.ReadRegistered("TRB", trbCandidate);
+            Assert(!string.IsNullOrWhiteSpace(triggerSourcePath) && trbResult.ParseSucceeded && trbResult.CanWrite
+                && new TRB(trbCandidate).Triggers[editable.TriggerIndex].Radius == editable.Trigger.Radius,
+                "edited gameplay TRB volume saves through LibLR1 and reloads without touching the source");
+        }
+
+        private static TRB LoadReferencedTrigger(TrackSceneDocument document, string reference, out string path)
+        {
+            path = null;
+            if (string.IsNullOrWhiteSpace(reference)) return null;
+            string directory = Path.GetDirectoryName(document.SourcePath);
+            string direct = Path.Combine(directory, reference);
+            string withExtension = Path.Combine(directory, Path.GetFileNameWithoutExtension(reference) + ".TRB");
+            path = File.Exists(direct) ? direct : File.Exists(withExtension) ? withExtension : null;
+            return path == null ? null : new TRB(path);
+        }
+
         private static void TestAnimations(TrackSceneDocument document)
         {
             Assert(document.AnimationPackages.Any(package => package.SourceFormat == "ADB"), "object animation references projected");
             Assert(document.Scene.MaterialAnimations.Count > 0, "material animation references projected");
             Assert(document.Scene.Objects.Any(item => !string.IsNullOrWhiteSpace(item.AnimationRef) || !string.IsNullOrWhiteSpace(item.AnimationSourceName)),
                 "animated WDB objects retain animation references");
+        }
+
+        private static void TestGameplayInteractionEditing()
+        {
+            TrackShortcutInteraction lightning = new TrackShortcutInteraction
+            {
+                Kind = "LightningTower",
+                ActivationEventId = 9,
+                GameplayEffect = "Lightning"
+            };
+            HZB_Entry lightningHazard = new HZB_Entry
+            {
+                SpinningData = new HZB_SpinningHazard
+                {
+                    Checkpoint = 9,
+                    HasPosition = true,
+                    Position = new LRVector3(10, 20, 30),
+                    Duration = 2000,
+                    Rotation = new LRVector3(MathF.PI, -0.1f, -0.4f)
+                }
+            };
+            TRB_Unknown27 trigger = new TRB_Unknown27
+            {
+                HasPosition = true,
+                Position = new LRVector3(1, 2, 3),
+                Radius = 45,
+                EventId = 9
+            };
+            GameplayInteractionBinding lightningBinding = new GameplayInteractionBinding
+            {
+                Interaction = lightning,
+                Hazard = lightningHazard,
+                HazardIndex = 0,
+                Trigger = trigger,
+                TriggerSource = "MAIN",
+                TriggerIndex = 0
+            };
+            lightningBinding.SetActivationEventId(12);
+            Assert(lightningHazard.SpinningData.Checkpoint == 12 && trigger.EventId == 12 && lightning.ActivationEventId == 12,
+                "gameplay activation edits keep HZB, TRB, and relationship state synchronized");
+            GameplayInteractionPreview lightningPreview = GameplayInteractionPreviewBuilder.Build(lightningBinding, _ => null, 0.5f);
+            Assert(lightningPreview.Points.Count >= 2 && lightningPreview.Rings.Count == 1 && lightningPreview.Lines.Count >= 3,
+                "lightning edits produce a live sweep and trigger-volume preview");
+
+            TrackShortcutInteraction magnet = new TrackShortcutInteraction { Kind = "UfoMagnetBeam", GameplayEffect = "MagneticPull" };
+            HZB_Entry magnetHazard = new HZB_Entry
+            {
+                FlyingModel = "ufofly1",
+                FlyingParam1 = 800,
+                FlyingParam2 = 85,
+                FlyingParam3 = 200
+            };
+            GameplayInteractionBinding magnetBinding = new GameplayInteractionBinding { Interaction = magnet, Hazard = magnetHazard, HazardIndex = 1 };
+            GameplayInteractionPreview magnetPreview = GameplayInteractionPreviewBuilder.Build(
+                magnetBinding, _ => new Vector3(100, 200, 300), 3f);
+            Assert(magnetPreview.Points.Count == 1 && magnetPreview.Rings.Single().Radius == 45f && magnetPreview.Lines.Count == 1,
+                "magnet preview follows its linked object and reflects the active frame window");
+
+            TrackShortcutInteraction curse = new TrackShortcutInteraction { Kind = "CurseDrop", GameplayEffect = "Curse" };
+            curse.EffectPositions.Add(new Vector3(1, 2, 3));
+            GameplayInteractionBinding curseBinding = new GameplayInteractionBinding { Interaction = curse, Hazard = new HZB_Entry() };
+            Assert(!curseBinding.CanEditHazard && curseBinding.ReadOnlyReason.Contains("executable", StringComparison.OrdinalIgnoreCase),
+                "executable-owned curse positions remain explicitly read-only");
+
+            TrackShortcutInteraction shield = new TrackShortcutInteraction { Kind = "ShieldSecretPassage", GameplayEffect = "TemporaryCollisionIgnore" };
+            GameplayInteractionBinding shieldBinding = new GameplayInteractionBinding { Interaction = shield, Hazard = new HZB_Entry() };
+            Assert(!shieldBinding.CanEditHazard && shieldBinding.ReadOnlyReason.Contains("fixed", StringComparison.OrdinalIgnoreCase),
+                "engine-owned shield passage wiring remains explicitly read-only");
         }
 
         private static void TestRouteProjection(TrackSceneDocument document)
@@ -228,7 +389,7 @@ namespace LR1TrackEditor.Scene.Tests
 
         private static void TestRenderInput(TrackSceneDocument document)
         {
-            TrackRenderData renderData = document.RenderData;
+            TrackRenderData renderData = TrackRenderData.FromScene(document.Scene);
             Assert(renderData.Meshes.Count == document.Scene.Meshes.Count, "render adapter receives every scene mesh");
             Assert(renderData.Objects.Count > 0, "render adapter exposes typed object inputs without GUI startup");
             Assert(renderData.Meshes.Any(mesh => mesh.IsCollision), "render adapter retains collision classification");
@@ -239,11 +400,45 @@ namespace LR1TrackEditor.Scene.Tests
             TrackObject item = document.Scene.Powerups.First();
             Vector3 before = item.Transform.Position;
             Vector3 after = before + new Vector3(1f, 2f, 3f);
-            document.Edits.Execute(new MoveTrackObjectCommand(item, after));
-            Assert(document.IsDirty && item.Transform.Position == after, "explicit edit command centralizes dirty state");
-            Assert(document.Edits.Undo() && item.Transform.Position == before, "edit command is undoable");
-            document.Edits.MarkSaved();
-            Assert(!document.IsDirty, "saved edit position clears dirty state");
+            TrackEditHistory edits = new TrackEditHistory();
+            edits.Execute(new MoveTrackObjectCommand(item, after));
+            Assert(edits.IsDirty && item.Transform.Position == after, "explicit edit command centralizes dirty state");
+            Assert(edits.Undo() && item.Transform.Position == before, "edit command is undoable");
+            edits.MarkSaved();
+            Assert(!edits.IsDirty, "saved edit position clears dirty state");
+            TestAssetDirtyUndo();
+        }
+
+        private static void TestAssetDirtyUndo()
+        {
+            int first = 0;
+            int second = 0;
+            TrackEditHistory edits = new TrackEditHistory();
+            edits.Execute(new DelegateTrackEditCommand("First edit", () => first = 1, () => first = 0, new[] { "A.PWB" }));
+            Assert(first == 1 && edits.GetDirtyAssetKeys().SequenceEqual(new[] { "A.PWB" }),
+                "asset edit identifies its dirty native file");
+            edits.MarkAssetSaved("A.PWB");
+            Assert(!edits.IsDirty && edits.GetDirtyAssetKeys().Count == 0,
+                "saving one asset marks only its current revision clean");
+
+            edits.Execute(new DelegateTrackEditCommand("Second edit", () => second = 1, () => second = 0, new[] { "B.CPB" }));
+            Assert(edits.GetDirtyAssetKeys().SequenceEqual(new[] { "B.CPB" }), "later edit dirties its own asset only");
+            Assert(edits.Undo() && second == 0 && edits.GetDirtyAssetKeys().Count == 0,
+                "undoing an unsaved asset edit restores its clean revision");
+            Assert(edits.Undo() && first == 0 && edits.GetDirtyAssetKeys().SequenceEqual(new[] { "A.PWB" }),
+                "undoing past a saved asset revision makes that asset dirty");
+            Assert(edits.Redo() && first == 1 && edits.GetDirtyAssetKeys().Count == 0,
+                "redoing to a saved asset revision restores its clean state");
+            Assert(edits.Redo() && second == 1 && edits.GetDirtyAssetKeys().SequenceEqual(new[] { "B.CPB" }),
+                "redo restores the later dirty asset edit");
+            edits.MarkAssetSaved("B.CPB");
+            Assert(!edits.IsDirty && edits.GetDirtyAssetKeys().Count == 0,
+                "independent partial saves clear both current asset revisions");
+            Assert(edits.Undo() && second == 0, "saved edits remain undoable");
+            edits.Execute(new DelegateTrackEditCommand("Replacement second edit", () => second = 2, () => second = 0,
+                new[] { "B.CPB" }));
+            Assert(second == 2 && !edits.CanRedo && edits.GetDirtyAssetKeys().SequenceEqual(new[] { "B.CPB" }),
+                "a new edit after undo invalidates redo and retains per-file dirty state");
         }
 
         private static void TestCandidateSaves(TrackSceneDocument document, string tempRoot)

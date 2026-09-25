@@ -1,8 +1,9 @@
-﻿namespace LR1TrackEditor
+namespace LR1TrackEditor
 {
     using LibLR1;
     using LibLR1.Utils;
-    using LR1TrackEditor.Scene;
+using LR1TrackEditor.Scene;
+using LR1Tools.Scene.Assembly;
     using Microsoft.Xna.Framework;
     using Microsoft.Xna.Framework.Graphics;
     using System;
@@ -438,31 +439,32 @@
             return model;
         }
 
-        private static LR1TrackEditor.Model loadCollisionBVB(GameView game, string bvbPath)
+        private static LR1TrackEditor.Model LoadBoundingVolume(GameView game, string boundingVolumePath, out string[] materialNames)
         {
-            Utils.WriteLine("Loading BVB: " + bvbPath, ConsoleColor.DarkYellow);
-            BVB bvb = new BVB(bvbPath);
+            Utils.WriteLine("Loading Bounding Volume (.BVB): " + boundingVolumePath, ConsoleColor.DarkYellow);
+            BVB boundingVolume = new BVB(boundingVolumePath);
+            materialNames = boundingVolume.Materials ?? Array.Empty<string>();
             LR1TrackEditor.Model model = new LR1TrackEditor.Model
             {
                 normals = false,
                 scale = 1f
             };
 
-            model.verticesC = bvb.Vertices.Select(vertex => new VertexPTC(vertex.toXNAVector(), Microsoft.Xna.Framework.Color.White)).ToArray();
+            model.verticesC = boundingVolume.Vertices.Select(vertex => new VertexPTC(vertex.toXNAVector(), Microsoft.Xna.Framework.Color.White)).ToArray();
             model.numvertices = model.verticesC.Length;
-            List<ushort> indices = new List<ushort>(bvb.Polygons.Length * 3);
-            foreach (IGrouping<int, BVB_Polygon> polygonsByMaterial in bvb.Polygons.GroupBy(polygon => polygon.Material))
+            List<ushort> indices = new List<ushort>(boundingVolume.Triangles.Length * 3);
+            foreach (IGrouping<int, BVB_Triangle> polygonsByMaterial in boundingVolume.Triangles.GroupBy(polygon => polygon.Material))
             {
                 int firstPolygonIndex = indices.Count / 3;
-                foreach (BVB_Polygon polygon in polygonsByMaterial)
+                foreach (BVB_Triangle polygon in polygonsByMaterial)
                 {
                     indices.Add((ushort)polygon.V0);
                     indices.Add((ushort)polygon.V1);
                     indices.Add((ushort)polygon.V2);
                 }
 
-                string materialName = polygonsByMaterial.Key >= 0 && polygonsByMaterial.Key < bvb.Materials.Length
-                    ? bvb.Materials[polygonsByMaterial.Key]
+                string materialName = polygonsByMaterial.Key >= 0 && polygonsByMaterial.Key < boundingVolume.Materials.Length
+                    ? boundingVolume.Materials[polygonsByMaterial.Key]
                     : null;
                 model.parts.Add(new ModelPart
                 {
@@ -585,6 +587,12 @@
             Utils.WriteLine("Loading TRB: " + trbpath, ConsoleColor.DarkYellow);
             return new TRB(trbpath);
         }
+
+		public static TGB loadTGB(string tgbpath)
+		{
+			Utils.WriteLine("Loading TGB: " + tgbpath, ConsoleColor.DarkCyan);
+			return new TGB(tgbpath);
+		}
 
         /// <summary>
         /// Resolves a RAB file reference to a real file path.
@@ -852,8 +860,10 @@
             }
         }
 
-        private static void LoadCollisionReference(GameView game, string directory, string collisionRef, HashSet<string> loadedPaths, bool isCheckpointTrigger = false)
+        private static void LoadCollisionReference(GameView game, string directory, RAB_Track track,
+            IReadOnlyDictionary<string, TMB_Material> surfaces)
         {
+            string collisionRef = track.TriggerModelName;
             if (string.IsNullOrWhiteSpace(collisionRef))
             {
                 return;
@@ -861,19 +871,22 @@
 
             string[] collisionSearchDirectories = GetCollisionSearchDirectories(game, directory).ToArray();
             string wdbPath = ResolveRABPath(collisionSearchDirectories, collisionRef, ".WDB", ".WDF");
-            if (wdbPath != null && loadedPaths.Add(wdbPath))
+            if (wdbPath != null)
             {
                 WDB collisionScene = new WDB(wdbPath);
                 string collisionDirectory = Path.GetDirectoryName(wdbPath);
                 string[] nestedSearchDirectories = GetCollisionSearchDirectories(game, collisionDirectory, directory).ToArray();
                 Dictionary<int, LR1TrackEditor.Model> gdbModels = new Dictionary<int, LR1TrackEditor.Model>();
+                Dictionary<string, LR1TrackEditor.Model> cachedModels = new Dictionary<string, LR1TrackEditor.Model>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < (collisionScene.GDBs ?? Array.Empty<string>()).Length; i++)
                 {
                     string gdbName = collisionScene.GDBs[i];
                     string gdbPath = ResolveRABPath(nestedSearchDirectories, gdbName, ".GDB");
-                    if (gdbPath != null && loadedPaths.Add(gdbPath))
+                    if (gdbPath != null)
                     {
-                        gdbModels[i] = loadmodel(game, gdbPath, false);
+                        if (!cachedModels.TryGetValue(gdbPath, out LR1TrackEditor.Model model))
+                            cachedModels[gdbPath] = model = loadmodel(game, gdbPath, false);
+                        gdbModels[i] = model;
                     }
                     else if (gdbPath == null)
                     {
@@ -895,7 +908,7 @@
                         Model = gdbModels[current.Value.ModelRef.IndexGDB],
                         Transform = CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp),
                         SourcePath = wdbPath,
-                        IsCheckpointTrigger = isCheckpointTrigger
+                        Role = TrackCollisionDisplay.Classify(track, current.Key, null)
                     });
                 }
 
@@ -908,116 +921,71 @@
                             Model = gdbModels[i],
                             Transform = Matrix.Identity,
                             SourcePath = wdbPath,
-                            IsCheckpointTrigger = isCheckpointTrigger
+                            Role = TrackCollisionRole.Collision
                         });
                     }
                 }
 
-                Dictionary<int, LR1TrackEditor.Model> bvbModels = new Dictionary<int, LR1TrackEditor.Model>();
+                Dictionary<int, LR1TrackEditor.Model> boundingVolumeModels = new Dictionary<int, LR1TrackEditor.Model>();
+                Dictionary<string, string[]> cachedMaterialNames = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<int, string[]> boundingVolumeMaterialNames = new Dictionary<int, string[]>();
                 for (int i = 0; i < (collisionScene.BVBs ?? Array.Empty<string>()).Length; i++)
                 {
-                    string bvbName = collisionScene.BVBs[i];
-                    string bvbPath = ResolveRABPath(nestedSearchDirectories, bvbName, ".BVB");
-                    if (bvbPath != null && loadedPaths.Add(bvbPath))
+                    string boundingVolumeName = collisionScene.BVBs[i];
+                    string boundingVolumePath = ResolveRABPath(nestedSearchDirectories, boundingVolumeName, ".BVB");
+                    if (boundingVolumePath != null)
                     {
-                        bvbModels[i] = loadCollisionBVB(game, bvbPath);
+                        if (!cachedModels.TryGetValue(boundingVolumePath, out LR1TrackEditor.Model model))
+                        {
+                            cachedModels[boundingVolumePath] = model = LoadBoundingVolume(game, boundingVolumePath, out string[] materialNames);
+                            cachedMaterialNames[boundingVolumePath] = materialNames;
+                        }
+                        boundingVolumeModels[i] = model;
+                        boundingVolumeMaterialNames[i] = cachedMaterialNames[boundingVolumePath];
                     }
-                    else if (bvbPath == null)
+                    else if (boundingVolumePath == null)
                     {
-                        Utils.WriteLine("Could not resolve collision BVB: " + bvbName + " referenced by " + wdbPath, ConsoleColor.Yellow);
+                        Utils.WriteLine("Could not resolve collision Bounding Volume (.BVB): " + boundingVolumeName + " referenced by " + wdbPath, ConsoleColor.Yellow);
                     }
                 }
 
-                HashSet<int> referencedBvbIndices = new HashSet<int>();
+                HashSet<int> referencedBoundingVolumeIndices = new HashSet<int>();
                 foreach (KeyValuePair<string, WDB_BVBModel> current in collisionScene.BVBModels)
                 {
-                    if (current.Value == null || !bvbModels.ContainsKey(current.Value.ModelRef))
+                    if (current.Value == null || !boundingVolumeModels.ContainsKey(current.Value.ModelRef))
                     {
                         continue;
                     }
 
-                    referencedBvbIndices.Add(current.Value.ModelRef);
+                    referencedBoundingVolumeIndices.Add(current.Value.ModelRef);
+                    string[] materialNames = boundingVolumeMaterialNames[current.Value.ModelRef];
+                    TrackCollisionRole role = TrackCollisionDisplay.Classify(track, current.Key, materialNames, surfaces);
                     game.collisionModels.Add(new CollisionModelInstance
                     {
-                        Model = bvbModels[current.Value.ModelRef],
+                        Model = boundingVolumeModels[current.Value.ModelRef],
                         Transform = CreateWorldMatrix(current.Value.Position, current.Value.RotationFwd, current.Value.RotationUp),
                         SourcePath = wdbPath,
-                        IsCheckpointTrigger = isCheckpointTrigger
+                        Role = role,
+                        CheckpointBindings = TrackCollisionDisplay.CheckpointBindings(role, materialNames)
                     });
                 }
 
                 for (int i = 0; i < (collisionScene.BVBs ?? Array.Empty<string>()).Length; i++)
                 {
-                    if (bvbModels.ContainsKey(i) && !referencedBvbIndices.Contains(i))
+                    if (boundingVolumeModels.ContainsKey(i) && !referencedBoundingVolumeIndices.Contains(i))
                     {
                         game.collisionModels.Add(new CollisionModelInstance
                         {
-                            Model = bvbModels[i],
+                            Model = boundingVolumeModels[i],
                             Transform = Matrix.Identity,
                             SourcePath = wdbPath,
-                            IsCheckpointTrigger = isCheckpointTrigger
+                            Role = TrackCollisionDisplay.Classify(null, null, boundingVolumeMaterialNames[i], surfaces)
                         });
                     }
                 }
                 return;
             }
-            else if (wdbPath != null && isCheckpointTrigger)
-            {
-                MarkCollisionInstancesAsCheckpoint(game, wdbPath);
-            }
-
-            string bvbDirectPath = ResolveRABPath(collisionSearchDirectories, collisionRef, ".BVB");
-            if (bvbDirectPath != null && loadedPaths.Add(bvbDirectPath))
-            {
-                game.collisionModels.Add(new CollisionModelInstance
-                {
-                    Model = loadCollisionBVB(game, bvbDirectPath),
-                    Transform = Matrix.Identity,
-                    SourcePath = bvbDirectPath,
-                    IsCheckpointTrigger = isCheckpointTrigger
-                });
-                return;
-            }
-            else if (bvbDirectPath != null && isCheckpointTrigger)
-            {
-                MarkCollisionInstancesAsCheckpoint(game, bvbDirectPath);
-            }
-
-            string gdbDirectPath = ResolveRABPath(collisionSearchDirectories, collisionRef, ".GDB");
-            if (gdbDirectPath != null && loadedPaths.Add(gdbDirectPath))
-            {
-                game.collisionModels.Add(new CollisionModelInstance
-                {
-                    Model = loadmodel(game, gdbDirectPath, false),
-                    Transform = Matrix.Identity,
-                    SourcePath = gdbDirectPath,
-                    IsCheckpointTrigger = isCheckpointTrigger
-                });
-                return;
-            }
-            else if (gdbDirectPath != null && isCheckpointTrigger)
-            {
-                MarkCollisionInstancesAsCheckpoint(game, gdbDirectPath);
-            }
-
-            Utils.WriteLine("Could not resolve collision reference: " + collisionRef, ConsoleColor.Yellow);
-        }
-
-        private static void MarkCollisionInstancesAsCheckpoint(GameView game, string sourcePath)
-        {
-            if (game == null || string.IsNullOrWhiteSpace(sourcePath))
-            {
-                return;
-            }
-
-            foreach (CollisionModelInstance collisionModel in game.collisionModels)
-            {
-                if (collisionModel != null &&
-                    string.Equals(collisionModel.SourcePath, sourcePath, StringComparison.InvariantCultureIgnoreCase))
-                {
-                    collisionModel.IsCheckpointTrigger = true;
-                }
-            }
+            Utils.WriteLine("Could not resolve collision/trigger WDB: " + collisionRef, ConsoleColor.Yellow);
         }
 
         public static void ensureGamedir(GameView game, string filepath)
@@ -1290,9 +1258,9 @@
             return loadedSdbs;
         }
 
-        private static LoadedEmitterDefinition LoadEmitterDefinition(GameView game, string embPath)
+        private static LoadedEmitterDefinition LoadEmitterDefinition(GameView game, string embPath, EMB emb = null)
         {
-            EMB emb = loadEMB(embPath);
+            emb ??= loadEMB(embPath);
             LoadedEmitterDefinition loaded = new LoadedEmitterDefinition
             {
                 SourcePath = embPath,
@@ -1327,6 +1295,32 @@
                 : Array.Empty<string>();
             loaded.MaterialAnimations.AddRange(LoadMabsFromPaths(mabCandidates));
             return loaded;
+        }
+
+        private static HashSet<string> GetReferencedEmitterNames(EVB evb)
+        {
+            HashSet<string> output = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+            foreach (EVB_ParticleResource particle in evb?.Particles ?? new List<EVB_ParticleResource>())
+            {
+                if (particle != null && !string.IsNullOrWhiteSpace(particle.ParticleName))
+                {
+                    output.Add(particle.ParticleName.Trim());
+                }
+            }
+            return output;
+        }
+
+        private static bool IsDirectoryPath(string left, string right)
+        {
+            if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+            {
+                return false;
+            }
+
+            return string.Equals(
+                Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.InvariantCultureIgnoreCase);
         }
 
         private static IEnumerable<string> GetAdditionalSceneReferences(RAB_Track track)
@@ -1364,10 +1358,10 @@
             try
             {
                 game.sceneDocument = TrackSceneDocument.Open(rabpath);
-                game.sceneRenderData = game.sceneDocument.RenderData;
+                game.sceneRenderData = TrackRenderData.FromScene(game.sceneDocument.Scene);
                 game.cameraPaths = game.sceneDocument.Scene.Paths
                     .Where(path => path.Metadata.TryGetValue("Kind", out string kind) && kind == "FlyInCamera")
-                    .Select(path => new CameraPathEntry(path)).ToArray();
+                    .Select(path => new CameraPathEntry(path.Name, path.Nodes.Select(node => node.Position)) { Visible = !Settings.IsFirstLaunch }).ToArray();
                 rab = game.sceneDocument.Header;
                 Utils.WriteLine(
                     "Headless scene: " + game.sceneRenderData.Meshes.Count + " meshes, " +
@@ -1390,15 +1384,6 @@
             string gamedir = Utils.getGamedir(rabpath);
             string commonDir = (gamedir != "") ? Path.Combine(gamedir, "GAMEDATA", "COMMON") : null;
             RAB_Track track = rab.Track;
-            bool loadTrackSkybox = Settings.Default.TrackLoadSkybox;
-            bool loadTrackPowerups = Settings.Default.TrackLoadPowerups;
-            bool loadTrackStartPositions = Settings.Default.TrackLoadStartPositions;
-            bool loadTrackCheckpoints = Settings.Default.TrackLoadCheckpoints;
-            bool loadTrackHazards = Settings.Default.TrackLoadHazards;
-            bool loadTrackEmitters = Settings.Default.TrackLoadEmitters;
-            bool loadTrackRacerPaths = Settings.Default.TrackLoadRacerPaths;
-            bool loadTrackCollisionGeometry = Settings.Default.TrackLoadCollisionGeometry;
-
             // Load materials and WDB scene
             if (track.TrackScene != null)
             {
@@ -1443,49 +1428,39 @@
                 }
             }
 
-            // Load collision geometry
-            bool hasCheckpointCollision = track.CheckpointFiles != null && track.CheckpointFiles.Length > 1 && !string.IsNullOrWhiteSpace(track.CheckpointFiles[1]);
-            if (loadTrackCollisionGeometry && (track.CollisionMeshes != null || hasCheckpointCollision))
+            // The RAB names one WDB and separate bounded-entity roles within it.
+            if (!string.IsNullOrWhiteSpace(track.TriggerModelName))
             {
-                HashSet<string> loadedCollisionPaths = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
-                HashSet<string> loadedCheckpointCollisionPaths = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
-                foreach (string collisionRef in track.CollisionMeshes ?? Array.Empty<string>())
+                IReadOnlyDictionary<string, TMB_Material> surfaces = null;
+                string surfacePath = ResolveRABPath(dir, track.SurfaceFileName, ".TMB");
+                if (surfacePath != null)
                 {
                     try
                     {
-                        LoadCollisionReference(game, dir, collisionRef, loadedCollisionPaths);
+                        surfaces = new Dictionary<string, TMB_Material>(new TMB(surfacePath).Materials, StringComparer.OrdinalIgnoreCase);
                     }
                     catch (Exception ex)
                     {
-                        Utils.WriteLine("Failed to load collision geometry: " + ex.Message, ConsoleColor.Red);
+                        Utils.WriteLine("Could not load surface metadata for collision display: " + ex.Message, ConsoleColor.Yellow);
                     }
                 }
-
-                if (hasCheckpointCollision)
+                try
                 {
-                    try
-                    {
-                        LoadCollisionReference(game, dir, track.CheckpointFiles[1], loadedCheckpointCollisionPaths, true);
-                    }
-                    catch (Exception ex)
-                    {
-                        Utils.WriteLine("Failed to load checkpoint collision geometry: " + ex.Message, ConsoleColor.Red);
-                    }
+                    LoadCollisionReference(game, dir, track, surfaces);
+                }
+                catch (Exception ex)
+                {
+                    Utils.WriteLine("Failed to load collision/trigger geometry: " + ex.Message, ConsoleColor.Red);
                 }
 
-                Utils.WriteLine("Loaded collision meshes: " + game.collisionModels.Count.ToString(CultureInfo.InvariantCulture), ConsoleColor.DarkYellow);
-                if (game.collisionModels.Count > 0)
+                Utils.WriteLine("Loaded Bounding Volumes: " + game.collisionModels.Count.ToString(CultureInfo.InvariantCulture), ConsoleColor.DarkYellow);
+                if (game.collisionModels.Count > 0 && !Settings.IsFirstLaunch)
                 {
                     game.form.CollisionGeometryVisible = true;
                 }
             }
-            else if (!loadTrackCollisionGeometry && track.CollisionMeshes != null && track.CollisionMeshes.Length > 0)
-            {
-                Utils.WriteLine("Skipping collision geometry load because it is disabled in Options.", ConsoleColor.Yellow);
-            }
-
             // Load skybox
-            if (loadTrackSkybox && track.SkyBoxFile != null)
+            if (track.SkyBoxFile != null)
             {
                 string skbPath = ResolveRABPath(dir, track.SkyBoxFile, ".SKB");
                 if (skbPath != null)
@@ -1510,7 +1485,7 @@
             }
 
             // Load powerups (need core models first)
-            if (loadTrackPowerups && track.PowerupFiles != null && track.PowerupFiles.Length > 0)
+            if (track.PowerupFiles != null && track.PowerupFiles.Length > 0)
             {
                 string pwbPath = ResolveRABPath(dir, track.PowerupFiles[0], ".PWB", ".PWF");
                 if (pwbPath != null)
@@ -1532,7 +1507,7 @@
             }
 
             // Load start positions
-            if (loadTrackStartPositions && track.StartPosFile != null)
+            if (track.StartPosFile != null)
             {
                 string spbPath = ResolveRABPath(dir, track.StartPosFile, ".SPB", ".SPF");
                 if (spbPath != null)
@@ -1550,7 +1525,7 @@
             }
 
             // Load checkpoints
-            if (loadTrackCheckpoints && track.CheckpointFiles != null && track.CheckpointFiles.Length > 0)
+            if (track.CheckpointFiles != null && track.CheckpointFiles.Length > 0)
             {
                 string cpbPath = ResolveRABPath(dir, track.CheckpointFiles[0], ".CPB", ".CPF");
                 if (cpbPath != null)
@@ -1568,7 +1543,7 @@
             }
 
             // Load hazards
-            if (loadTrackHazards && track.HazardFile != null)
+            if (track.HazardFile != null)
             {
                 string hzbPath = ResolveRABPath(dir, track.HazardFile, ".HZB", ".HZF");
                 if (hzbPath != null)
@@ -1576,6 +1551,7 @@
                     try
                     {
                         game.hzb = loadHZB(hzbPath);
+                        game.currentHZBfile = hzbPath;
                     }
                     catch (Exception ex)
                     {
@@ -1588,6 +1564,8 @@
             game.mainTriggerFile = null;
             game.currentEnvironmentTriggerPath = string.Empty;
             game.currentMainTriggerPath = string.Empty;
+			game.targetPointFile = null;
+			game.currentTargetPointPath = string.Empty;
             if (track.EnvironmentTriggerFileRef != null)
             {
                 string environmentTriggerPath = ResolveRABPath(dir, track.EnvironmentTriggerFileRef, ".TRB", ".TRG");
@@ -1622,10 +1600,28 @@
                 }
             }
 
+			if (track.TrackGameplayRef != null)
+			{
+				string targetPointPath = ResolveRABPath(dir, track.TrackGameplayRef, ".TGB", ".TGF");
+				if (targetPointPath != null)
+				{
+					try
+					{
+						game.targetPointFile = loadTGB(targetPointPath);
+						game.currentTargetPointPath = targetPointPath;
+					}
+					catch (Exception ex)
+					{
+						Utils.WriteLine("Failed to load TGB target points: " + ex.Message, ConsoleColor.Red);
+					}
+				}
+			}
+
             game.evb = null;
+            string evbPath = null;
             if (track.EventScriptFile != null)
             {
-                string evbPath = ResolveRABPath(dir, track.EventScriptFile, ".EVB", ".EVT");
+                evbPath = ResolveRABPath(dir, track.EventScriptFile, ".EVB", ".EVT");
                 if (evbPath != null)
                 {
                     try
@@ -1639,30 +1635,29 @@
                 }
             }
 
+            PopulateGameplaySoundRelationships(game, track, dir, commonDir, evbPath);
+
             // Load emitters
             game.embs.Clear();
             game.emitterDefinitions.Clear();
-            if (loadTrackEmitters && track.EmitterFiles != null)
+            if (track.EmitterFiles != null)
             {
+                List<KeyValuePair<string, EMB>> emitterBanks = new List<KeyValuePair<string, EMB>>();
+                HashSet<string> loadedEmitterPaths = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
                 foreach (string emRef in track.EmitterFiles)
                 {
-                    if (emRef == null) continue;
+                    if (string.IsNullOrWhiteSpace(emRef)) continue;
                     // Track-specific emitters are in level dir, global ones in COMMON
                     string embPath = ResolveRABPath(dir, emRef, ".EMB", ".EMT");
                     if (embPath == null && commonDir != null)
                     {
                         embPath = ResolveRABPath(commonDir, emRef, ".EMB", ".EMT");
                     }
-                    if (embPath != null)
+                    if (embPath != null && loadedEmitterPaths.Add(Path.GetFullPath(embPath)))
                     {
                         try
                         {
-                            LoadedEmitterDefinition emitterDefinition = LoadEmitterDefinition(game, embPath);
-                            if (emitterDefinition?.Source != null)
-                            {
-                                game.embs.Add(emitterDefinition.Source);
-                                game.emitterDefinitions.Add(emitterDefinition);
-                            }
+                            emitterBanks.Add(new KeyValuePair<string, EMB>(embPath, loadEMB(embPath)));
                         }
                         catch (Exception ex)
                         {
@@ -1670,12 +1665,63 @@
                         }
                     }
                 }
+
+                HashSet<string> referencedEmitterNames = GetReferencedEmitterNames(game.evb);
+                HashSet<string> trackEmitterNames = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
+                foreach (KeyValuePair<string, EMB> bank in emitterBanks)
+                {
+                    if (IsDirectoryPath(Path.GetDirectoryName(bank.Key), commonDir) || bank.Value?.Emitters == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (string emitterName in bank.Value.Emitters.Keys)
+                    {
+                        trackEmitterNames.Add(emitterName);
+                    }
+                }
+
+                foreach (KeyValuePair<string, EMB> bank in emitterBanks)
+                {
+                    EMB emb = bank.Value;
+                    if (IsDirectoryPath(Path.GetDirectoryName(bank.Key), commonDir))
+                    {
+                        Dictionary<string, EMB_Emitter> selectedDefinitions = new Dictionary<string, EMB_Emitter>(StringComparer.InvariantCultureIgnoreCase);
+                        foreach (KeyValuePair<string, EMB_Emitter> definition in emb.Emitters)
+                        {
+                            if (referencedEmitterNames.Contains(definition.Key) && !trackEmitterNames.Contains(definition.Key))
+                            {
+                                selectedDefinitions.Add(definition.Key, definition.Value);
+                            }
+                        }
+
+                        // COMMON/EMITTER.EMB is a definition bank. Do not add its
+                        // generic templates unless the track EVB explicitly names one.
+                        if (selectedDefinitions.Count == 0)
+                        {
+                            continue;
+                        }
+                        emb.Emitters = selectedDefinitions;
+                    }
+
+                    try
+                    {
+                        LoadedEmitterDefinition emitterDefinition = LoadEmitterDefinition(game, bank.Key, emb);
+                        if (emitterDefinition?.Source != null)
+                        {
+                            game.embs.Add(emitterDefinition.Source);
+                            game.emitterDefinitions.Add(emitterDefinition);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Utils.WriteLine("Failed to load EMB: " + ex.Message, ConsoleColor.Red);
+                    }
+                }
             }
 
             int importedNpcPaths = 0;
-            if (loadTrackRacerPaths)
-            {
-                foreach (string rrbPath in FindNpcRRBPaths(dir, track))
+            foreach (string rrbPath in FindNpcRRBPaths(dir, track))
                 {
                     if (game.rrbs.Any(x => string.Equals(x.filepath, rrbPath, StringComparison.InvariantCultureIgnoreCase)))
                     {
@@ -1691,16 +1737,39 @@
                     {
                         Utils.WriteLine("Failed to load NPC RRB: " + ex.Message, ConsoleColor.Red);
                     }
-                }
             }
 
             if (importedNpcPaths > 0)
             {
-                Utils.WriteLine("Loaded NPC paths: " + importedNpcPaths, ConsoleColor.Yellow);
+                Utils.WriteLine("Loaded Racer Route Records: " + importedNpcPaths, ConsoleColor.Yellow);
             }
 
             game.form.refreshRRB();
             game.form.refreshTRB();
+        }
+
+        private static void PopulateGameplaySoundRelationships(GameView game, RAB_Track track, string trackDirectory, string commonDirectory, string evbPath)
+        {
+            if (game?.sceneDocument?.Scene == null || game.evb == null) return;
+            SBK common = LoadOptionalSoundBank(trackDirectory, commonDirectory, track.CommonSoundsFile);
+            SBK ambient = LoadOptionalSoundBank(trackDirectory, commonDirectory, track.SoundListFile);
+            GameplaySoundRelationships.Populate(game.sceneDocument.Scene, game.evb, common, ambient, evbPath);
+        }
+
+        private static SBK LoadOptionalSoundBank(string trackDirectory, string commonDirectory, string reference)
+        {
+            if (string.IsNullOrWhiteSpace(reference)) return null;
+            string path = ResolveRABPath(GetSearchDirectories(trackDirectory, commonDirectory), reference, ".SBK");
+            if (path == null) return null;
+            try
+            {
+                return new SBK(path);
+            }
+            catch (Exception ex)
+            {
+                Utils.WriteLine("Failed to load sound bank " + path + ": " + ex.Message, ConsoleColor.Yellow);
+                return null;
+            }
         }
 
         public static WDB loadWDB(GameView game, string wdbpath, bool clearExistingModels = true)
