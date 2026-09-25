@@ -80,6 +80,11 @@ using LR1Tools.Scene.Assembly;
         public WDB wdb = null;
         public RAB rab = null;
         public TrackSceneDocument sceneDocument = null;
+        public RaceInspectionResult raceInspection = null;
+        public RaceInspectionPath selectedRaceInspectionPath = null;
+        public RaceInspectionSample raceInspectionSample = null;
+        public RaceInspectionIssue selectedRaceInspectionIssue = null;
+        public bool raceInspectionOverlayVisible = true;
         public StagedBuildComparisonResult stagedComparison = null;
         public StagedComparisonOverlayMode stagedComparisonOverlayMode = StagedComparisonOverlayMode.Both;
         public StagedSemanticComparison selectedStagedComparison = null;
@@ -357,6 +362,7 @@ using LR1Tools.Scene.Assembly;
             }
             this.DrawSelectedSceneObjectBounds();
             this.DrawStagedComparisonOverlay();
+            this.DrawRaceInspectionOverlay();
             CollisionModelInstance[] collisionModelSnapshot = this.collisionModels.ToArray();
             if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision || this.doDrawTriggerCollision))
             {
@@ -711,6 +717,105 @@ using LR1Tools.Scene.Assembly;
             {
                 base.GraphicsDevice.DepthStencilState = previousDepth;
             }
+        }
+
+        private void DrawRaceInspectionOverlay()
+        {
+            if (!this.raceInspectionOverlayVisible || this.raceInspection == null || this.basicEffect == null) return;
+            DepthStencilState previousDepth = base.GraphicsDevice.DepthStencilState;
+            base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
+            try
+            {
+                var graphLines = new List<VertexPTC>();
+                foreach (RaceInspectionCheckpoint checkpoint in this.raceInspection.Checkpoints)
+                {
+                    Vector3 position = ToXnaVector(checkpoint.Position);
+                    DrawPositionMarkers(new List<Vector3> { position }, new Microsoft.Xna.Framework.Color(255, 185, 40),
+                        checkpoint.Index == this.selectedCheckpointIndex ? 12f : 5f);
+                    if (checkpoint.TravelDirection.LengthSquared() > 0.0001f)
+                        DrawVectorLine(position, ToXnaVector(checkpoint.TravelDirection),
+                            new Microsoft.Xna.Framework.Color(255, 120, 35), 18f);
+                    for (int slot = 0; slot < Math.Min(3, checkpoint.Links.Count); slot++)
+                    {
+                        int target = checkpoint.Links[slot];
+                        if (target < 0 || target >= this.raceInspection.Checkpoints.Count) continue;
+                        Microsoft.Xna.Framework.Color color = slot == 0
+                            ? new Microsoft.Xna.Framework.Color(255, 210, 60)
+                            : new Microsoft.Xna.Framework.Color(185, 120, 255);
+                        graphLines.Add(new VertexPTC(position, color));
+                        graphLines.Add(new VertexPTC(ToXnaVector(this.raceInspection.Checkpoints[target].Position), color));
+                    }
+                }
+                DrawLineList(graphLines);
+
+                foreach (RaceInspectionStart start in this.raceInspection.Starts)
+                {
+                    Microsoft.Xna.Framework.Color color = start.Index == this.selectedStartPositionKey
+                        ? Microsoft.Xna.Framework.Color.White : new Microsoft.Xna.Framework.Color(70, 190, 255);
+                    DrawWireBox(ToXnaVector(start.Position), ToXnaVector(RaceInspection.HeuristicKartHalfExtents), color);
+                }
+
+                RaceInspectionPath path = this.selectedRaceInspectionPath;
+                if (path?.Points.Count > 1)
+                {
+                    Microsoft.Xna.Framework.Color pathColor = path.Kind == RaceInspectionPathKind.RrbRoute
+                        ? new Microsoft.Xna.Framework.Color(80, 240, 120)
+                        : new Microsoft.Xna.Framework.Color(235, 95, 255);
+                    VertexPTC[] pathVertices = path.Points.Select(point => new VertexPTC(ToXnaVector(point.Position), pathColor)).ToArray();
+                    PrepareVertexColorEffect();
+                    foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+                    {
+                        pass.Apply();
+                        base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, pathVertices, 0,
+                            pathVertices.Length - 1, VertexPTC.VertexDeclaration);
+                    }
+                    DrawPositionMarkers(path.CheckpointCrossings.Select(crossing => ToXnaVector(crossing.Position)).ToList(),
+                        Microsoft.Xna.Framework.Color.Yellow, 6f);
+                }
+
+                if (this.raceInspectionSample != null)
+                {
+                    Vector3 position = ToXnaVector(this.raceInspectionSample.Position);
+                    DrawPositionMarkers(new List<Vector3> { position }, Microsoft.Xna.Framework.Color.White, 12f);
+                    DrawVectorLine(position, ToXnaVector(this.raceInspectionSample.Forward), Microsoft.Xna.Framework.Color.White, 22f);
+                    DrawWireBox(position, ToXnaVector(RaceInspection.HeuristicKartHalfExtents),
+                        new Microsoft.Xna.Framework.Color(180, 230, 255));
+                }
+
+                if (this.selectedRaceInspectionIssue?.Position is System.Numerics.Vector3 issuePosition)
+                    DrawPositionMarkers(new List<Vector3> { ToXnaVector(issuePosition) }, Microsoft.Xna.Framework.Color.Red, 18f);
+            }
+            finally
+            {
+                base.GraphicsDevice.DepthStencilState = previousDepth;
+            }
+        }
+
+        private void DrawLineList(List<VertexPTC> lines)
+        {
+            if (lines == null || lines.Count < 2) return;
+            PrepareVertexColorEffect();
+            foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, lines.ToArray(), 0,
+                    lines.Count / 2, VertexPTC.VertexDeclaration);
+            }
+        }
+
+        private void DrawWireBox(Vector3 center, Vector3 half, Microsoft.Xna.Framework.Color color)
+        {
+            Vector3[] corners =
+            {
+                center + new Vector3(-half.X, -half.Y, -half.Z), center + new Vector3(half.X, -half.Y, -half.Z),
+                center + new Vector3(half.X, half.Y, -half.Z), center + new Vector3(-half.X, half.Y, -half.Z),
+                center + new Vector3(-half.X, -half.Y, half.Z), center + new Vector3(half.X, -half.Y, half.Z),
+                center + new Vector3(half.X, half.Y, half.Z), center + new Vector3(-half.X, half.Y, half.Z)
+            };
+            int[] edges = { 0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7 };
+            var lines = new List<VertexPTC>(edges.Length);
+            foreach (int index in edges) lines.Add(new VertexPTC(corners[index], color));
+            DrawLineList(lines);
         }
 
         private void DrawGameplayInteractionPreview(GameplayInteractionBinding binding)
@@ -2537,6 +2642,11 @@ using LR1Tools.Scene.Assembly;
             this.track = false;
             this.rab = null;
             this.sceneDocument = null;
+            this.raceInspection = null;
+            this.selectedRaceInspectionPath = null;
+            this.raceInspectionSample = null;
+            this.selectedRaceInspectionIssue = null;
+            this.form?.ClearRaceInspection();
             this.stagedComparison = null;
             this.selectedStagedComparison = null;
             this.form?.ClearStagedComparison();

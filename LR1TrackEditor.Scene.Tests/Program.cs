@@ -76,6 +76,21 @@ namespace LR1TrackEditor.Scene.Tests
                     Directory.Delete(comparisonTemp, true);
                 }
             }
+            if (args.Length > 0 && string.Equals(args[0], "--race-only", StringComparison.OrdinalIgnoreCase))
+            {
+                string raceRab = args.Length > 1 ? Path.GetFullPath(args[1]) : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
+                try
+                {
+                    TestRaceInspection(raceRab);
+                    Console.WriteLine("PASS " + s_passed + " race-inspection checks");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FAIL after " + s_passed + " checks: " + ex);
+                    return 1;
+                }
+            }
             string rabPath = args.Length > 0
                 ? Path.GetFullPath(args[0])
                 : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
@@ -338,6 +353,135 @@ namespace LR1TrackEditor.Scene.Tests
             mesh.Vertices.Add(new TrackVertex { Position = offset + Vector3.UnitY });
             mesh.Indices.AddRange(new[] { 0, 1, 2 });
             return mesh;
+        }
+
+        private static void TestRaceInspection(string rabPath)
+        {
+            string beforeHash = HashFile(rabPath);
+            RaceInspectionResult retail = RaceInspection.Analyze(TrackSceneDocument.Open(rabPath));
+            Assert(retail.Checkpoints.Count > 0 && retail.PrimaryCheckpointSequence.Count > 1 &&
+                    retail.PrimaryCheckpointSequence[0] == 0,
+                "representative retail track exposes its expected primary checkpoint sequence");
+            Assert(retail.Starts.Count > 0 && retail.DrivingCollisionTriangleCount > 0,
+                "representative retail track combines SPB grid and primary driving collision");
+            Assert(retail.Paths.Any(path => path.Kind == RaceInspectionPathKind.RrbRoute) &&
+                    retail.Paths.Any(path => path.Kind == RaceInspectionPathKind.GhbTimeTrialGhost),
+                "RRB routes and GHB time-trial samples remain separate inspection paths");
+            RaceInspectionPath ghost = retail.Paths.First(path => path.Kind == RaceInspectionPathKind.GhbTimeTrialGhost);
+            Assert(ghost.Points.Count > 2 && ghost.Points[1].TimeMs == 250 && ghost.TimingBasis.Contains("250"),
+                "GHB playback uses the matched 250 ms sample interval");
+            RaceInspectionPath route = retail.Paths.First(path => path.Kind == RaceInspectionPathKind.RrbRoute);
+            Assert(route.Points.Count > 2 && route.DurationMs > 0 && route.Sample(route.DurationMs / 2) != null,
+                "RRB playback uses native segment durations and supports timeline sampling");
+            Assert(retail.Paths.Sum(path => path.CheckpointCrossings.Count) > 0,
+                "native route streams produce checkpoint-plane crossing markers");
+            Assert(!retail.Issues.Any(issue => issue.Severity == TrackIssueSeverity.Error),
+                "representative retail checkpoint graph has no blocking race-inspection issue");
+            Assert(HashFile(rabPath) == beforeHash, "race inspection leaves the representative source RAB unchanged");
+
+            CPB brokenCpb = BuildBrokenCpb();
+            SPB overlappingStarts = BuildOverlappingStarts();
+            TrackScene collisionScene = BuildRaceCollisionFixture();
+            RaceInspectionPath brokenRoute = new RaceInspectionPath
+            {
+                Id = "broken-route",
+                Name = "Broken route fixture",
+                Kind = RaceInspectionPathKind.RrbRoute,
+                Points = new[]
+                {
+                    new RaceInspectionPathPoint { Index = 0, TimeMs = 0, Position = new Vector3(0, 0, 4), Forward = Vector3.UnitX, Up = Vector3.UnitZ },
+                    new RaceInspectionPathPoint { Index = 1, TimeMs = 32, Position = new Vector3(10, 0, 4), Forward = -Vector3.UnitX, Up = Vector3.UnitZ },
+                    new RaceInspectionPathPoint { Index = 2, TimeMs = 64, Position = new Vector3(1000, 1000, 100), Forward = -Vector3.UnitX, Up = Vector3.UnitZ }
+                }
+            };
+            RaceInspectionResult broken = RaceInspection.Analyze(brokenCpb, overlappingStarts, new[] { brokenRoute }, collisionScene);
+            Assert(broken.Issues.Any(issue => issue.Code == "RACE.CPB.PRIMARY_REVERSED_LINK" && issue.HasViewportTarget),
+                "reversed checkpoint links produce a stable selectable issue");
+            Assert(broken.Issues.Any(issue => issue.Code == "RACE.CPB.PRIMARY_SEQUENCE_INCOMPLETE" && issue.HasViewportTarget),
+                "an incomplete primary checkpoint sequence produces a selectable issue");
+            Assert(broken.Issues.Any(issue => issue.Code == "RACE.RRB.ORIENTATION_JUMP_HEURISTIC" && issue.IsHeuristic),
+                "abrupt route orientation changes are explicitly labelled heuristic warnings");
+            Assert(broken.Issues.Any(issue => issue.Code == "RACE.RRB.OFF_SURFACE_HEURISTIC" && issue.HasViewportTarget),
+                "off-surface route points produce a selectable heuristic warning");
+            Assert(broken.Issues.Any(issue => issue.Code == "RACE.SPB.GRID_OVERLAP_HEURISTIC" && issue.HasViewportTarget),
+                "obvious start-grid envelope overlap produces a selectable heuristic warning");
+            Assert(broken.Paths.Single().CheckpointCrossings.Any(crossing => crossing.CheckpointIndex == 0),
+                "broken fixture still exposes exact checkpoint-plane crossing markers");
+
+            CPB missingLink = BuildBrokenCpb();
+            missingLink.Checkpoints[0].NextLinks.NextPrimary = 255;
+            RaceInspectionResult missing = RaceInspection.Analyze(missingLink, null, Array.Empty<RaceInspectionPath>(), new TrackScene());
+            Assert(missing.Issues.Any(issue => issue.Code == "RACE.CPB.PRIMARY_MISSING" && issue.HasViewportTarget),
+                "missing primary checkpoint links produce a stable selectable issue");
+        }
+
+        private static CPB BuildBrokenCpb()
+        {
+            CPB cpb = new CPB(new LibLR1.IO.LRBinaryReader(new MemoryStream(new byte[]
+            {
+                0x27, (byte)Token.LeftBracket, (byte)Token.Int32, 0, 0, 0, 0,
+                (byte)Token.RightBracket, (byte)Token.LeftCurly, (byte)Token.RightCurly
+            })));
+            cpb.Checkpoints = new[]
+            {
+                Checkpoint(0, new Vector3(5, 0, 0), new Vector3(-1, 0, 0), 5f, 1),
+                Checkpoint(1, new Vector3(15, 0, 0), new Vector3(-1, 0, 0), 15f, 0),
+                Checkpoint(2, new Vector3(25, 0, 0), new Vector3(-1, 0, 0), 25f, 0)
+            };
+            return cpb;
+        }
+
+        private static CPB_Checkpoint Checkpoint(int index, Vector3 position, Vector3 normal, float offset, int next) =>
+            new CPB_Checkpoint
+            {
+                Location = new LRVector3(position.X, position.Y, position.Z),
+                Direction = new CPB_Checkpoint_Direction
+                {
+                    Normal = new LRVector3(normal.X, normal.Y, normal.Z),
+                    PlaneOffset = offset
+                },
+                NextLinks = new CPB_Checkpoint_NextLinks
+                {
+                    NextPrimary = next,
+                    NextAlternate1 = 255,
+                    NextAlternate2 = 255,
+                    UnusedNextLink = 255
+                }
+            };
+
+        private static SPB BuildOverlappingStarts()
+        {
+            SPB spb = new SPB(new LibLR1.IO.LRBinaryReader(new MemoryStream(new byte[]
+            {
+                0x27, (byte)Token.LeftBracket, (byte)Token.Int32, 0, 0, 0, 0,
+                (byte)Token.RightBracket, (byte)Token.LeftCurly, (byte)Token.RightCurly
+            })));
+            spb.StartPositions = new Dictionary<int, SPB_StartPosition>
+            {
+                [0] = Start(new Vector3(0, 0, 4)),
+                [1] = Start(new Vector3(5, 0, 4))
+            };
+            return spb;
+        }
+
+        private static SPB_StartPosition Start(Vector3 position) => new SPB_StartPosition
+        {
+            Position = new LRVector3(position.X, position.Y, position.Z),
+            Orientation = new[] { 1f, 0f, 0f, 0f, 0f, 1f }
+        };
+
+        private static TrackScene BuildRaceCollisionFixture()
+        {
+            var scene = new TrackScene();
+            var mesh = new TrackMesh { Id = "driving", Name = "driving", IsCollisionMesh = true };
+            mesh.Metadata["CeilingInferenceSource"] = "PrimaryTrackCollision";
+            mesh.Vertices.Add(new TrackVertex { Position = new Vector3(-100, -100, 0) });
+            mesh.Vertices.Add(new TrackVertex { Position = new Vector3(100, -100, 0) });
+            mesh.Vertices.Add(new TrackVertex { Position = new Vector3(100, 100, 0) });
+            mesh.Vertices.Add(new TrackVertex { Position = new Vector3(-100, 100, 0) });
+            mesh.Indices.AddRange(new[] { 0, 1, 2, 0, 2, 3 });
+            scene.Meshes.Add(mesh);
+            return scene;
         }
 
         private static string HashFile(string path)

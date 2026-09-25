@@ -61,6 +61,8 @@ The manifest's existing `changes` list describes differences between successive 
 
 ### 5. Race inspection mode
 
+Implementation status: Source implementation completed 2026-09-25. The focused fifteen-check race inspection passes on RACEC0R0 plus deliberately broken checkpoint, route, collision, and start-grid fixtures. It verifies RRB/GHB separation, native timing, checkpoint-plane crossings, selectable stable issues, heuristic labels, and source immutability. Manual timeline playback, issue selection, combined overlay, and embedded-viewer GUI acceptance remain pending.
+
 Build a combined inspection view over the converted native data: CPB link graph and plane direction, SPB grid, RRB routes, GHB time-trial ghost samples, driving collision, and related warnings. Offer a time scrubber for route playback, checkpoint-crossing markers, and a conservative kart-clearance envelope. Keep RRB routes and GHB ghost samples separate. Checks should cover missing or reversed checkpoint links, off-surface route points, abrupt route orientation changes, and obvious start-grid clearance problems. Use source-backed thresholds where available and label heuristic warnings.
 
 **Acceptance:** A representative retail track shows its expected checkpoint sequence and route positions. Deliberately broken disposable fixtures produce selectable issues. The view makes no claim to reproduce retail handling or lap logic beyond behavior established from game-source/runtime evidence.

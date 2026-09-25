@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\LibLR1\LibLR1.csproj" />
     <ProjectReference Include="..\..\LR1Tools\Scene.Contracts\LR1Tools.Scene.Contracts.csproj" />
+    <ProjectReference Include="..\..\LR1Tools\Scene.Adapters\LR1Tools.Scene.Adapters.csproj" />
     <ProjectReference Include="..\..\LR1Tools\Scene.Assembly\LR1Tools.Scene.Assembly.csproj" />
   </ItemGroup>
 </Project>

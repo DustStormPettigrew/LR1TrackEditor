@@ -1747,6 +1747,7 @@ using LR1Tools.Scene.Assembly;
             game.form.refreshRRB();
             game.form.refreshTRB();
             game.form.refreshAssets();
+            game.form.refreshRaceInspection();
         }
 
         private static void PopulateGameplaySoundRelationships(GameView game, RAB_Track track, string trackDirectory, string commonDirectory, string evbPath)
