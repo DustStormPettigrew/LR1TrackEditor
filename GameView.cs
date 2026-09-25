@@ -80,6 +80,9 @@ using LR1Tools.Scene.Assembly;
         public WDB wdb = null;
         public RAB rab = null;
         public TrackSceneDocument sceneDocument = null;
+        public StagedBuildComparisonResult stagedComparison = null;
+        public StagedComparisonOverlayMode stagedComparisonOverlayMode = StagedComparisonOverlayMode.Both;
+        public StagedSemanticComparison selectedStagedComparison = null;
         public CameraPathEntry[] cameraPaths = Array.Empty<CameraPathEntry>();
         public TrackRenderData sceneRenderData = null;
         public SPB spb = null;
@@ -353,6 +356,7 @@ using LR1Tools.Scene.Assembly;
                 }
             }
             this.DrawSelectedSceneObjectBounds();
+            this.DrawStagedComparisonOverlay();
             CollisionModelInstance[] collisionModelSnapshot = this.collisionModels.ToArray();
             if (collisionModelSnapshot.Length > 0 && (this.doDrawCollision || this.doDrawCheckpointCollision || this.doDrawTriggerCollision))
             {
@@ -659,6 +663,53 @@ using LR1Tools.Scene.Assembly;
             {
                 pass.Apply();
                 base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, lines.ToArray(), 0, lines.Count / 2, VertexPTC.VertexDeclaration);
+            }
+        }
+
+        private void DrawStagedComparisonOverlay()
+        {
+            StagedSemanticComparison[] changes = this.stagedComparison?.SemanticChanges
+                .Where(change => change.HasOverlay).ToArray() ?? Array.Empty<StagedSemanticComparison>();
+            if (changes.Length == 0 || this.basicEffect == null) return;
+
+            DepthStencilState previousDepth = base.GraphicsDevice.DepthStencilState;
+            base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
+            try
+            {
+                bool showSource = this.stagedComparisonOverlayMode != StagedComparisonOverlayMode.Staged;
+                bool showStaged = this.stagedComparisonOverlayMode != StagedComparisonOverlayMode.Source;
+                var connectors = new List<VertexPTC>();
+                foreach (StagedSemanticComparison change in changes)
+                {
+                    bool selected = ReferenceEquals(change, this.selectedStagedComparison);
+                    float size = selected ? 14f : 7f;
+                    if (showSource && change.SourcePosition.HasValue)
+                        DrawPositionMarkers(new List<Vector3> { ToXnaVector(change.SourcePosition.Value) },
+                            selected ? Microsoft.Xna.Framework.Color.White : Microsoft.Xna.Framework.Color.OrangeRed, size);
+                    if (showStaged && change.StagedPosition.HasValue)
+                        DrawPositionMarkers(new List<Vector3> { ToXnaVector(change.StagedPosition.Value) },
+                            selected ? Microsoft.Xna.Framework.Color.Yellow : Microsoft.Xna.Framework.Color.Cyan, size);
+                    if (showSource && showStaged && change.SourcePosition.HasValue && change.StagedPosition.HasValue &&
+                        change.SourcePosition.Value != change.StagedPosition.Value)
+                    {
+                        connectors.Add(new VertexPTC(ToXnaVector(change.SourcePosition.Value), Microsoft.Xna.Framework.Color.OrangeRed));
+                        connectors.Add(new VertexPTC(ToXnaVector(change.StagedPosition.Value), Microsoft.Xna.Framework.Color.Cyan));
+                    }
+                }
+                if (connectors.Count > 0)
+                {
+                    PrepareVertexColorEffect();
+                    foreach (EffectPass pass in this.basicEffect.CurrentTechnique.Passes)
+                    {
+                        pass.Apply();
+                        base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineList, connectors.ToArray(), 0,
+                            connectors.Count / 2, VertexPTC.VertexDeclaration);
+                    }
+                }
+            }
+            finally
+            {
+                base.GraphicsDevice.DepthStencilState = previousDepth;
             }
         }
 
@@ -2486,6 +2537,9 @@ using LR1Tools.Scene.Assembly;
             this.track = false;
             this.rab = null;
             this.sceneDocument = null;
+            this.stagedComparison = null;
+            this.selectedStagedComparison = null;
+            this.form?.ClearStagedComparison();
             this.cameraPaths = Array.Empty<CameraPathEntry>();
             this.form?.refreshCameraPaths();
             this.form?.refreshAssets();

@@ -51,6 +51,8 @@ Project `TrackSceneDocument.Assets` into a searchable browser grouped by resolve
 
 ### 4. Staged-build loading and comparison
 
+Implementation status: Source implementation completed 2026-09-25. The focused fourteen-check staged-build comparison passes with a disposable moved-checkpoint build, independent file hashing, schema/hash/path rejection, stable object/start/route/collision comparisons, uncertain-identity geometry fallback, and full source/staging hash preservation. Manual manifest/source picker, comparison-tab, and 3D overlay GUI acceptance remain pending.
+
 Add an Open Staged Build action for the `lr1tools.staged-build.v1` manifest. Validate manifest schema, paths, and file hashes before using them. Let the user select the source RAB/directory explicitly, then compare the source and staged native files. Show added, removed, changed, and unchanged assets; compute semantic differences for stable objects, starts, checkpoints, routes, and collision where matching identity is reliable. Provide an overlay and before/after selection in the 3D view. Fall back to file hashes and clearly labelled geometry summaries when object identity cannot be matched.
 
 The manifest's existing `changes` list describes differences between successive states of the staging directory. It is not a source-versus-stage comparison and must not be presented as one. The comparison must compute its own baseline.

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text.Json;
 using LibLR1;
 using LibLR1.Inspection;
 using LibLR1.Utils;
@@ -51,6 +53,27 @@ namespace LR1TrackEditor.Scene.Tests
                 finally
                 {
                     Directory.Delete(assetTemp, true);
+                }
+            }
+            if (args.Length > 0 && string.Equals(args[0], "--comparison-only", StringComparison.OrdinalIgnoreCase))
+            {
+                string comparisonRab = args.Length > 1 ? Path.GetFullPath(args[1]) : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0\RACEC0R0.RAB";
+                string comparisonTemp = Path.Combine(Path.GetTempPath(), "lr1-track-comparison-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(comparisonTemp);
+                try
+                {
+                    TestStagedBuildComparison(comparisonRab, comparisonTemp);
+                    Console.WriteLine("PASS " + s_passed + " staged-build comparison checks");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FAIL after " + s_passed + " checks: " + ex);
+                    return 1;
+                }
+                finally
+                {
+                    Directory.Delete(comparisonTemp, true);
                 }
             }
             string rabPath = args.Length > 0
@@ -174,6 +197,167 @@ namespace LR1TrackEditor.Scene.Tests
             TrackAssetIssue linkIssue = linkAudit.Issues.Single(issue => issue.Code == "NATIVE.CPB.LINK_OUT_OF_RANGE");
             Assert(linkIssue.TargetCheckpointIndex == 0 && linkIssue.HasViewportTarget,
                 "invalid checkpoint relationship has a stable code and selectable checkpoint target");
+        }
+
+        private static void TestStagedBuildComparison(string rabPath, string tempRoot)
+        {
+            string sourceHash = HashFile(rabPath);
+            string sourceDirectory = Path.GetDirectoryName(rabPath);
+            string stagingDirectory = Path.Combine(tempRoot, "staged");
+            Directory.CreateDirectory(stagingDirectory);
+            foreach (string file in Directory.GetFiles(sourceDirectory))
+                File.Copy(file, Path.Combine(stagingDirectory, Path.GetFileName(file)));
+
+            TrackSceneDocument sourceDocument = TrackSceneDocument.Open(rabPath);
+            TrackAssetRecord cpbAsset = sourceDocument.Assets.First(asset => asset.Status == TrackAssetStatus.Resolved && asset.Format == "CPB");
+            string stagedCpbPath = Path.Combine(stagingDirectory, Path.GetFileName(cpbAsset.ResolvedPath));
+            if (!File.Exists(stagedCpbPath)) File.Copy(cpbAsset.ResolvedPath, stagedCpbPath);
+            var stagedCpb = new CPB(stagedCpbPath);
+            stagedCpb.Checkpoints[0].Location.X += 25f;
+            stagedCpb.Save(stagedCpbPath);
+
+            string manifestPath = Path.Combine(stagingDirectory, "lr1tools-build-manifest.json");
+            WriteStagedManifest(manifestPath, stagingDirectory, Path.GetFileNameWithoutExtension(rabPath), "lr1tools.staged-build.v1", true);
+            Dictionary<string, string> sourceHashes = Directory.GetFiles(sourceDirectory).ToDictionary(path => path, HashFile);
+            Dictionary<string, string> stagingHashes = Directory.GetFiles(stagingDirectory).ToDictionary(path => path, HashFile);
+            StagedBuildComparisonResult comparison = StagedBuildComparison.Open(manifestPath, rabPath);
+            Assert(File.Exists(comparison.StagedRabPath) && comparison.SourceRabPath == Path.GetFullPath(rabPath),
+                "validated staged manifest resolves explicit source and staged RAB files");
+            Assert(comparison.Files.Any(file => file.Kind == StagedFileChangeKind.Changed &&
+                    string.Equals(Path.GetFileName(file.RelativePath), Path.GetFileName(stagedCpbPath), StringComparison.OrdinalIgnoreCase)),
+                "file comparison derives the changed CPB from source and staged hashes");
+            Assert(comparison.Files.Any(file => file.Kind == StagedFileChangeKind.Unchanged &&
+                    string.Equals(Path.GetExtension(file.RelativePath), ".RAB", StringComparison.OrdinalIgnoreCase)),
+                "unchanged native files remain explicitly classified as unchanged");
+            Assert(comparison.SemanticChanges.Any(change => change.Category == "Checkpoint" &&
+                    change.Kind == StagedSemanticChangeKind.Changed && change.HasOverlay),
+                "moved checkpoint produces a reliable semantic change with source and staged overlay positions");
+            Assert(comparison.ManifestChangeRecordCount == 1 && comparison.Files.Count(file => file.Kind == StagedFileChangeKind.Changed) > 0,
+                "manifest history is retained as metadata while the comparison computes its own baseline");
+
+            StagedBuildComparisonResult directoryComparison = StagedBuildComparison.Open(manifestPath, sourceDirectory);
+            Assert(directoryComparison.SourceRabPath == Path.GetFullPath(rabPath),
+                "an explicitly selected source directory resolves the matching RAB");
+
+            var uncertainSource = new TrackScene();
+            uncertainSource.Objects.Add(new TrackObject { Id = "duplicate" });
+            uncertainSource.Objects.Add(new TrackObject { Id = "duplicate" });
+            var uncertainStage = new TrackScene();
+            uncertainStage.Objects.Add(new TrackObject { Id = "duplicate" });
+            Assert(StagedBuildComparison.CompareScenes(uncertainSource, uncertainStage)
+                    .Any(change => change.Kind == StagedSemanticChangeKind.IdentityUncertain && !change.HasOverlay),
+                "duplicate identities are reported as uncertain instead of precise semantic edits");
+
+            TrackScene semanticSource = BuildSemanticFixture(Vector3.Zero);
+            TrackScene semanticStage = BuildSemanticFixture(new Vector3(10, 0, 0));
+            IReadOnlyList<StagedSemanticComparison> semanticChanges = StagedBuildComparison.CompareScenes(semanticSource, semanticStage);
+            Assert(new[] { "Object", "Start", "Route", "Collision" }.All(category =>
+                    semanticChanges.Any(change => change.Category == category && change.Kind == StagedSemanticChangeKind.Changed)),
+                "stable objects, starts, routes, and collision receive semantic comparisons");
+
+            var uncertainCollisionSource = new TrackScene();
+            uncertainCollisionSource.Meshes.Add(BuildCollisionMesh("duplicate", Vector3.Zero));
+            uncertainCollisionSource.Meshes.Add(BuildCollisionMesh("duplicate", Vector3.One));
+            var uncertainCollisionStage = new TrackScene();
+            uncertainCollisionStage.Meshes.Add(BuildCollisionMesh("duplicate", Vector3.Zero));
+            Assert(StagedBuildComparison.CompareScenes(uncertainCollisionSource, uncertainCollisionStage)
+                    .Any(change => change.Category == "Collision" && !change.IdentityReliable &&
+                        change.Summary.Contains("vertices", StringComparison.OrdinalIgnoreCase)),
+                "unmatched collision identity falls back to a clearly labelled geometry summary");
+
+            string invalidManifest = Path.Combine(stagingDirectory, "invalid-schema.json");
+            WriteStagedManifest(invalidManifest, stagingDirectory, "fixture", "unsupported.schema", false);
+            AssertThrowsInvalidData(() => StagedBuildComparison.Open(invalidManifest, rabPath),
+                "unsupported staged-build schemas are rejected before loading");
+
+            string badHashManifest = Path.Combine(stagingDirectory, "bad-hash.json");
+            WriteStagedManifest(badHashManifest, stagingDirectory, "fixture", "lr1tools.staged-build.v1", false, true);
+            AssertThrowsInvalidData(() => StagedBuildComparison.Open(badHashManifest, rabPath),
+                "staged file hash mismatches are rejected before comparison");
+            string traversalManifest = Path.Combine(stagingDirectory, "traversal.json");
+            File.WriteAllText(traversalManifest,
+                "{\"schema\":\"lr1tools.staged-build.v1\",\"files\":{\"../escape.RAB\":{\"size\":0,\"sha256\":\"" +
+                new string('0', 64) + "\"}}}");
+            AssertThrowsInvalidData(() => StagedBuildComparison.Open(traversalManifest, rabPath),
+                "manifest path traversal is rejected before touching files");
+            Assert(HashFile(rabPath) == sourceHash && sourceHashes.All(pair => HashFile(pair.Key) == pair.Value),
+                "staged comparison leaves every source file unchanged");
+            Assert(stagingHashes.All(pair => HashFile(pair.Key) == pair.Value),
+                "staged comparison leaves every inventoried staging file unchanged");
+        }
+
+        private static void WriteStagedManifest(string manifestPath, string stagingDirectory, string package,
+            string schema, bool includeHistoricalChange, bool corruptFirstHash = false)
+        {
+            var files = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            bool first = true;
+            foreach (string path in Directory.GetFiles(stagingDirectory)
+                .Where(path => !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+            {
+                string hash = HashFile(path);
+                if (corruptFirstHash && first) hash = new string('0', 64);
+                first = false;
+                files[Path.GetFileName(path)] = new { size = new FileInfo(path).Length, sha256 = hash };
+            }
+            var manifest = new
+            {
+                schema,
+                package,
+                trackDoctor = Array.Empty<object>(),
+                changes = includeHistoricalChange ? new object[] { new { path = "historical-only.CPB", state = "changed" } } : Array.Empty<object>(),
+                files
+            };
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+        }
+
+        private static TrackScene BuildSemanticFixture(Vector3 offset)
+        {
+            var scene = new TrackScene();
+            scene.Objects.Add(new TrackObject
+            {
+                Id = "object", SourceFormat = "WDB", SourceId = "object", MeshName = "mesh",
+                Transform = new TrackTransform { Position = offset, Rotation = Quaternion.Identity, Scale = Vector3.One }
+            });
+            scene.StartPositions.Add(new TrackObject
+            {
+                Id = "start", SourceFormat = "SPB", SourceIndex = 0,
+                Transform = new TrackTransform { Position = offset, Rotation = Quaternion.Identity, Scale = Vector3.One }
+            });
+            var route = new TrackPath { Id = "route", SourceFormat = "RRB", SourceId = "route" };
+            route.Nodes.Add(new TrackPathNode { Position = offset });
+            scene.NpcPaths.Add(route);
+            scene.Meshes.Add(BuildCollisionMesh("collision", offset));
+            return scene;
+        }
+
+        private static TrackMesh BuildCollisionMesh(string id, Vector3 offset)
+        {
+            var mesh = new TrackMesh { Id = id, SourceFormat = "BVB", SourceId = id, IsCollisionMesh = true };
+            mesh.Vertices.Add(new TrackVertex { Position = offset });
+            mesh.Vertices.Add(new TrackVertex { Position = offset + Vector3.UnitX });
+            mesh.Vertices.Add(new TrackVertex { Position = offset + Vector3.UnitY });
+            mesh.Indices.AddRange(new[] { 0, 1, 2 });
+            return mesh;
+        }
+
+        private static string HashFile(string path)
+        {
+            using FileStream stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+
+        private static void AssertThrowsInvalidData(Action action, string description)
+        {
+            try
+            {
+                action();
+            }
+            catch (InvalidDataException)
+            {
+                Assert(true, description);
+                return;
+            }
+            throw new InvalidOperationException(description);
         }
 
         private static void TestGeometry(TrackSceneDocument document)
