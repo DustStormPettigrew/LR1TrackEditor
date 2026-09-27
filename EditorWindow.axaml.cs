@@ -1199,14 +1199,9 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No WDB scene loaded.");
                 return;
             }
-            await TryNativeSaveAsync(() =>
-            {
-                foreach (KeyValuePair<WDB, string> scene in m_game.scenePaths.Where(item => !string.IsNullOrWhiteSpace(item.Value)))
-                {
-                    NativeSaveService.SaveAtomic("WDB", scene.Key, scene.Value);
-                    MarkAssetSaved(scene.Key, scene.Value);
-                }
-            });
+            await SaveNativeBatchAsync(m_game.scenePaths
+                .Where(item => !string.IsNullOrWhiteSpace(item.Value))
+                .Select(item => ("WDB", (object)item.Key, item.Value)));
         }
 
         private async void MenuSaveObjectsAs_Click(object sender, RoutedEventArgs e)
@@ -1255,24 +1250,21 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable HZB loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("HZB", m_game.hzb, m_game.currentHZBfile)))
-                MarkAssetSaved(m_game.hzb, m_game.currentHZBfile);
+            await SaveNativeBatchAsync(IncludeDirtyGameplayAssets(new[]
+            {
+                ("HZB", (object)m_game.hzb, m_game.currentHZBfile)
+            }));
         }
 
         private async void MenuSaveTriggers_Click(object sender, RoutedEventArgs e)
         {
-            bool found = false;
+            var requested = new List<(string Format, object Asset, string Path)>();
             if (m_game?.environmentTriggerFile != null && !string.IsNullOrWhiteSpace(m_game.currentEnvironmentTriggerPath))
-            {
-                found = true;
-                await SaveTriggerAsync("ENVIRON");
-            }
+                requested.Add(("TRB", m_game.environmentTriggerFile, m_game.currentEnvironmentTriggerPath));
             if (m_game?.mainTriggerFile != null && !string.IsNullOrWhiteSpace(m_game.currentMainTriggerPath))
-            {
-                found = true;
-                await SaveTriggerAsync("MAIN");
-            }
-            if (!found) await ShowMessageAsync("Error", "No writable TRB loaded.");
+                requested.Add(("TRB", m_game.mainTriggerFile, m_game.currentMainTriggerPath));
+            if (requested.Count == 0) { await ShowMessageAsync("Error", "No writable TRB loaded."); return; }
+            await SaveNativeBatchAsync(IncludeDirtyGameplayAssets(requested));
         }
 
         private async Task SaveTriggerAsync(string source)
@@ -1285,8 +1277,10 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable " + source + " TRB loaded.");
                 return;
             }
-            if (await TryNativeSaveAsync(() => NativeSaveService.SaveAtomic("TRB", triggerFile, path)))
-                MarkAssetSaved(triggerFile, path);
+            await SaveNativeBatchAsync(IncludeDirtyGameplayAssets(new[]
+            {
+                ("TRB", (object)triggerFile, path)
+            }));
         }
 
         private async void MenuSaveAiPaths_Click(object sender, RoutedEventArgs e)
@@ -1296,14 +1290,9 @@ namespace LR1TrackEditor
                 await ShowMessageAsync("Error", "No writable RRB paths loaded.");
                 return;
             }
-            await TryNativeSaveAsync(() =>
-            {
-                foreach (RRBFile path in m_game.rrbs.Where(item => item?.rrbfile != null && !string.IsNullOrWhiteSpace(item.filepath)))
-                {
-                    NativeSaveService.SaveAtomic("RRB", path.rrbfile, path.filepath);
-                    MarkAssetSaved(path.rrbfile, path.filepath);
-                }
-            });
+            await SaveNativeBatchAsync(m_game.rrbs
+                .Where(item => item?.rrbfile != null && !string.IsNullOrWhiteSpace(item.filepath))
+                .Select(item => ("RRB", (object)item.rrbfile, item.filepath)));
         }
 
         private void MenuExit_Click(object sender, RoutedEventArgs e)

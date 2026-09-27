@@ -88,5 +88,58 @@ namespace LR1TrackEditor
                 Environment.NewLine + result.Message));
             await ShowMessageAsync(results.All(result => result.Saved) ? "Save complete" : "Save results", summary);
         }
+
+        private async Task<bool> SaveNativeBatchAsync(IEnumerable<(string Format, object Asset, string Path)> assets)
+        {
+            TrackSavePlanItem[] requests = assets
+                .Where(item => item.Asset != null && !string.IsNullOrWhiteSpace(item.Path))
+                .Select(item =>
+                {
+                    bool canWrite = NativeSaveService.CanWrite(item.Format, item.Asset, out string reason);
+                    return new TrackSavePlanItem
+                    {
+                        Format = item.Format,
+                        Asset = item.Asset,
+                        SourcePath = item.Path,
+                        DestinationPath = item.Path,
+                        ExpectedSource = NativeSourceSnapshot.Capture(item.Path),
+                        CanWrite = canWrite,
+                        WriteCapability = canWrite ? "Writable through the registered LibLR1 writer" : "Read-only: " + reason,
+                        IsSelected = true
+                    };
+                }).ToArray();
+            if (requests.Length == 0) return false;
+
+            IReadOnlyList<NativeSaveResult> results = NativeSaveService.SaveBatch(requests);
+            foreach (NativeSaveResult result in results.Where(result => result.Saved))
+                MarkAssetSaved(result.Item.Asset, result.Item.DestinationPath);
+            if (results.All(result => result.Saved)) return true;
+
+            string summary = string.Join(Environment.NewLine + Environment.NewLine, results.Select(result =>
+                (result.Saved ? "Saved " : "Not saved ") + result.Item.Format + " " + Path.GetFileName(result.Item.DestinationPath) +
+                Environment.NewLine + result.Message));
+            await ShowMessageAsync("Save results", summary);
+            return false;
+        }
+
+        private IReadOnlyList<(string Format, object Asset, string Path)> IncludeDirtyGameplayAssets(
+            IEnumerable<(string Format, object Asset, string Path)> requested)
+        {
+            var result = requested.Where(item => item.Asset != null && !string.IsNullOrWhiteSpace(item.Path)).ToList();
+            AddIfDirty("HZB", m_game?.hzb, m_game?.currentHZBfile);
+            AddIfDirty("TRB", m_game?.environmentTriggerFile, m_game?.currentEnvironmentTriggerPath);
+            AddIfDirty("TRB", m_game?.mainTriggerFile, m_game?.currentMainTriggerPath);
+            return result;
+
+            void AddIfDirty(string format, object asset, string path)
+            {
+                if (asset == null || string.IsNullOrWhiteSpace(path) || result.Any(item => ReferenceEquals(item.Asset, asset))) return;
+                lock (m_editLock)
+                {
+                    if (!m_assetKeys.TryGetValue(asset, out string key) || !m_editHistory.GetDirtyAssetKeys().Contains(key)) return;
+                }
+                result.Add((format, asset, path));
+            }
+        }
     }
 }
