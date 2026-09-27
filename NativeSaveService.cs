@@ -215,11 +215,7 @@ namespace LR1TrackEditor
             try
             {
                 FormatInspection.WriteRegistered(item.Format, item.Asset, candidate);
-                FormatInspectionResult<object> validation = FormatInspection.ReadRegistered(item.Format, candidate);
-                if (!validation.ParseSucceeded)
-                    throw new InvalidDataException("The LibLR1 candidate failed registered reload validation.", validation.ParseException);
-                if (!validation.CanWrite)
-                    throw new InvalidDataException("The LibLR1 candidate reloaded with a write-safety issue: " + (validation.Issue?.Message ?? candidate));
+                FormatWriteValidation.ValidateRegisteredCandidate(item.Format, item.Asset, candidate);
                 return new PreparedNativeSave(item, candidate);
             }
             catch
