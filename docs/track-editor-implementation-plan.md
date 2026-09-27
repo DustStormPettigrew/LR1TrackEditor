@@ -35,7 +35,7 @@ Extend the existing `TrackEditHistory` command model to the supported desktop ed
 
 ### 2. Functional Save dialog
 
-Implementation status: Source implementation completed 2026-09-25. The dialog is driven by the dirty-file history and the scratch-only candidate, backup, reload, conflict, and cleanup checks pass. Manual cancel, mixed-result, and close/reopen GUI acceptance remain pending.
+Implementation status: Source implementation completed 2026-09-25 and save compatibility strengthened 2026-09-26. The dialog is driven by dirty-file history; serialization blocks further edits; registered reload, public-model equivalence, serializer fixed point, backup, conflict, and cleanup checks pass. Multi-file WDB/RRB commands use batch preflight, and dirty linked HZB/TRB files validate together. Manual cancel, mixed-result, and close/reopen GUI acceptance remain pending.
 
 Replace the current category selector with a list derived from the dirty-file state. Show format, source and destination paths, write capability, and the operation to be performed. Unsupported entries can be inspected but not selected. Reuse the LibLR1 registered writer and candidate reload path already used by native saves. Generate and validate all selected candidate files before replacing any destination; check that the corresponding sources have not changed unexpectedly. Commit files individually with backups and report each result. Do not claim a multi-file transaction is atomic unless rollback is implemented and verified. Keep Save As directed at disposable or user-selected destinations.
 

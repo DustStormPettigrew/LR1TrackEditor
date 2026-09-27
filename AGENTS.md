@@ -97,17 +97,17 @@ Do NOT reverse this flow. The Track Editor is never a source of truth for data s
 
 ## Save Policy
 
-Shared scene-document candidate saves use `LR1Tools.Scene.Assembly.TrackSceneDocument`; desktop-native edit views use `NativeSaveService`. Both route serialization and candidate reload through LibLR1's registered `FormatInspection` API rather than maintaining format-type dispatch switches.
+Shared scene-document candidate saves use `LR1Tools.Scene.Assembly.TrackSceneDocument`; desktop-native edit views use `NativeSaveService`. Both route serialization and candidate validation through LibLR1's registered inspection and write-validation APIs rather than maintaining format-type dispatch switches. Validation requires registered reload, public-model equivalence, and a reload/write serializer fixed point.
 
 Both services follow the atomic-with-backup pattern:
 
 1. Write a same-directory candidate.
-2. Reload the candidate to validate.
+2. Reload the candidate and verify model equivalence plus serializer fixed point.
 3. For headless candidate saves, verify the source file SHA-256 did not change during validation.
 4. Create a one-time `.bak` of the destination if none exists.
 5. `File.Move` the candidate over the destination.
 
-A failed candidate write or reload cannot replace the source. The headless document's explicit edit policy currently permits RAB, WDB, SKB, PWB, SPB, CPB, and RRB; other scene dependencies are read-only.
+A failed candidate write or validation cannot replace the source. The shared edit policy permits RAB, WDB, SKB, PWB, SPB, CPB, RRB, HZB, and TRB; other scene dependencies are read-only. Desktop saves remain blocking while native documents are serialized. Multi-file WDB/RRB saves and dirty linked HZB/TRB saves preflight every candidate before committing individual destinations.
 
 See `docs/architecture.md` for the per-format-family editability table.
 
