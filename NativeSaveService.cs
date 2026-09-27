@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using LibLR1.Inspection;
 using LibLR1.Schema;
+using LR1Tools.Scene.Assembly;
 
 namespace LR1TrackEditor
 {
@@ -108,6 +109,11 @@ namespace LR1TrackEditor
             }
             try
             {
+                if (!TrackNativeWritePolicy.IsEditableFormat(format))
+                {
+                    reason = format + " is exposed as a read-only track dependency.";
+                    return false;
+                }
                 Type rootType = SchemaStructureProvider.GetRootType(format);
                 if (!rootType.IsInstanceOfType(asset))
                 {
