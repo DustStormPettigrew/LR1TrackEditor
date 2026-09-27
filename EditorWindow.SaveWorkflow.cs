@@ -77,7 +77,8 @@ namespace LR1TrackEditor
             await saveWindow.ShowDialog(this);
             if (!saveWindow.SaveRequested) return;
 
-            IReadOnlyList<NativeSaveResult> results = await Task.Run(() => NativeSaveService.SaveBatch(saveWindow.SelectedItems));
+            // Native documents remain mutable editor state, so keep serialization on the UI thread.
+            IReadOnlyList<NativeSaveResult> results = NativeSaveService.SaveBatch(saveWindow.SelectedItems);
             foreach (NativeSaveResult result in results.Where(result => result.Saved))
                 MarkAssetSaved(result.Item.Asset, result.Item.DestinationPath);
 
