@@ -68,44 +68,17 @@
                     {
                         // Skeleton matrices already include model scale at the entity parent.
                         basicEffect.World = this.GetPartWorldMatrix(current, transform, boneTransforms);
-                        if (mat is object)
-                        {
-                            if ((mat.texture == null) || !game.doTextures)
-                            {
-                                basicEffect.TextureEnabled = false;
-                            }
-                            else
-                            {
-                                basicEffect.TextureEnabled = true;
-                                basicEffect.Texture = mat.texture;
-                            }
-                            basicEffect.Alpha = ((float)mat.alpha) / 255f;
-                            basicEffect.AmbientLightColor = Utils.vectorfromcolor(mat.ambientcolor);
-                            basicEffect.DiffuseColor = useMaterialDiffuseColor
-                                ? Utils.vectorfromcolor(mat.diffusecolor)
-                                : Vector3.One;
-                        }
-                        else if (materialOverrides != null &&
+                        Material resolvedMaterial = mat;
+                        if (resolvedMaterial == null && materialOverrides != null &&
                                  current.material != null &&
                                  materialOverrides.TryGetValue(current.material, out Material overriddenMaterial) &&
                                  overriddenMaterial != null)
                         {
-                            if ((overriddenMaterial.texture == null) || !game.doTextures)
-                            {
-                                basicEffect.TextureEnabled = false;
-                            }
-                            else
-                            {
-                                basicEffect.TextureEnabled = true;
-                                basicEffect.Texture = overriddenMaterial.texture;
-                            }
-                            basicEffect.Alpha = ((float)overriddenMaterial.alpha) / 255f;
-                            basicEffect.AmbientLightColor = Utils.vectorfromcolor(overriddenMaterial.ambientcolor);
-                            basicEffect.DiffuseColor = useMaterialDiffuseColor
-                                ? Utils.vectorfromcolor(overriddenMaterial.diffusecolor)
-                                : Vector3.One;
+                            resolvedMaterial = overriddenMaterial;
                         }
-                        else if ((current.material == null) || !game.materials.ContainsKey(current.material))
+                        if (resolvedMaterial == null && current.material != null)
+                            game.materials.TryGetValue(current.material, out resolvedMaterial);
+                        if (resolvedMaterial == null)
                         {
                             basicEffect.TextureEnabled = false;
                             basicEffect.Alpha = 1f;
@@ -114,7 +87,6 @@
                         }
                         else
                         {
-                            Material resolvedMaterial = game.materials[current.material];
                             if ((resolvedMaterial.texture == null) || !game.doTextures)
                             {
                                 basicEffect.TextureEnabled = false;
@@ -126,17 +98,32 @@
                             }
                             basicEffect.Alpha = ((float)resolvedMaterial.alpha) / 255f;
                             basicEffect.AmbientLightColor = Utils.vectorfromcolor(resolvedMaterial.ambientcolor);
-                            basicEffect.DiffuseColor = Vector3.One;
+                            basicEffect.DiffuseColor = useMaterialDiffuseColor
+                                ? Utils.vectorfromcolor(resolvedMaterial.diffusecolor)
+                                : Vector3.One;
                         }
-                        foreach (EffectPass pass in basicEffect.CurrentTechnique.Passes)
-                        {
-                            pass.Apply();
-                            game.GraphicsDevice.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, current.indexstart * 3, current.numindices);
-                        }
+                        game.DrawModelPart(this, current, basicEffect, resolvedMaterial);
                     }
                 }
             }
             basicEffect.World = Matrix.Identity;
+        }
+
+        public Vector3 GetPartCenter(ModelPart part, Matrix world)
+        {
+            Vector3 min = new Vector3(float.MaxValue), max = new Vector3(float.MinValue);
+            bool found = false;
+            int start = Math.Max(0, part.indexstart * 3);
+            int end = Math.Min(this.indices.Length, start + part.numindices * 3);
+            for (int i = start; i < end; i++)
+            {
+                int index = this.indices[i];
+                Vector3 point = this.normals ? this.verticesN[index].Position : this.verticesC[index].Position;
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+                found = true;
+            }
+            return Vector3.Transform(found ? (min + max) * 0.5f : Vector3.Zero, world);
         }
 
         public Matrix GetPartWorldMatrix(ModelPart part, Matrix transform, Dictionary<ushort, Matrix> boneTransforms = null)

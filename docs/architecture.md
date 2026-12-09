@@ -78,6 +78,45 @@ LibLR1 remains the parser and owner of these RAB/WDB/TMB fields.
 
 ### Checks
 
+WDB sprites use `TrackRenderData.Billboards`, independently of mesh geometry. The
+shared scene assembler resolves optional GDB2 material-table assignments and MAB
+tracks; material-only GDBs such as C0R3's `SPRITE.GDB` need no triangles. LibLR1
+retains explicit zero-index binding presence when reading and writing. These
+bindings follow matched 1999 GOLDP `GolWorldDatabase::ParseSprites` (`0x1002d950`)
+and `BindSpriteMaterialAnimation` (`0x1002e250`). Material sampling follows matched
+LEGORACERS `MabMaterialTrack::SampleMaterial` (`0x00410560`): frame values are
+timeline keys, and the duration and frame rate control looping.
+
+The desktop draws textured quads with optional axis locking, native dimensions
+and distance limits, depth testing and transparency. They follow the Static
+Objects visibility control. Sprites remain read-only and do not acquire mesh
+selection handles. `--billboards-only <GAMEDATA>` in the headless scene harness
+checks C0R3's WELDER/WELDER2 sequence, quad geometry, visibility and all course
+sprite material references. LibLR1's tester accepts `--billboard-format <GAMEDATA>`
+to check binding serialization, including explicit zero/zero versus absence.
+
+Textured mesh draws use an alpha-test effect so fully clear texels never write
+depth. `SceneModelRenderer` collects color-keyed/alpha-bearing textures and material
+opacity draws for a common back-to-front pass with sprites, after opaque geometry;
+this pass tests depth but does not write it. Native and replacement bitmap alpha
+are both recognized. The desktop harness's `--transparency-rendering-only` entry
+point creates a hidden, offscreen graphics fixture and checks actual pixels for
+cutouts, translucent layering, sprite/mesh ordering, normal-bearing vertex layouts,
+and opaque occlusion. It does not launch the editor or alter source game files.
+
+The desktop regression harness also checks the Dark Forest selection crash without creating
+a graphics device. `Loader.CreateModel` projects LibLR1 GDB documents into the same CPU
+geometry used for rendering and selection. Vertex addresses retain the complete source
+arrays; draw-part offsets refer to the emitted triangle buffer. Fixtures cover gaps in
+vertex-load ranges, material/bone changes, both vertex encodings, and posed/hidden-part
+bounds. Retail geometry is compared with the shared `GDBAdapter` projection and source
+hashes are checked before and after.
+
+```powershell
+dotnet build .\LR1TrackEditor.Scene.Tests\Desktop\Desktop.csproj -c Debug
+.\LR1TrackEditor.Scene.Tests\Desktop\bin\Debug\net8.0-windows\Desktop.exe --selection-bounds-only "D:\Games\LEGO Racers\GAMEDATA\RACEC1R0"
+```
+
 Run the deterministic headless checks:
 
 ```powershell
@@ -93,3 +132,18 @@ dotnet run --project LR1TrackEditor.Validation\LR1TrackEditor.Validation.csproj 
 The validator extracts archives and writes candidates only below its disposable scratch directory, removes those generated directories, verifies source hashes before/after, and emits `docs/validation/track-scene-validation.json` plus the Markdown companion report.
 
 Human desktop acceptance remains a separate check: start the app, load a representative RAB, toggle scene/collision/gameplay layers, drag one writable object of each supported kind, verify the unsaved-change warning, cancel a save, then save a scratch copy and reopen it. Platform packaging checks prove compilation/startup only; embedded-window behavior must still be exercised on each target desktop.
+
+### Desktop loading and frame ownership
+
+Native file opens (including staged-build source opens) use `GameView.LoadFileAsync`.
+`GameThreadDispatcher` queues requests from the UI and drains them at the beginning of
+the rendering thread's update, before input, animation and drawing. Scene replacement,
+model/texture creation and resource disposal therefore cannot run concurrently with a
+rendered frame. The UI awaits completion asynchronously and disables editing during a
+load. Failed loads clear partial scene state and report an error; shutdown rejects
+pending requests before graphics resources are disposed.
+
+WDB object/animation rebuilding uses that same thread. It publishes replacement lists
+and passes sorted snapshots to the UI, which only binds controls. It does not clear or
+rebuild the renderer's lists. `LoadingThreadChecks` covers ownership, queued ordering,
+error propagation, shutdown, and readers surviving object/animation list replacement.

@@ -18,6 +18,23 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
         {
             try
             {
+                if (args.Length > 0 && args[0] == "--transparency-rendering-only")
+                {
+                    TransparencyRenderingChecks.Run(args.Length > 1 ? args[1] : null);
+                    return 0;
+                }
+                if (args.Length > 0 && args[0] == "--selection-bounds-only")
+                {
+                    SelectionBoundsChecks.Run(args.Length > 1 ? args[1] : @"D:\Games\LEGO Racers\GAMEDATA\RACEC1R0");
+                    Console.WriteLine("PASS selection bounds checks (no GUI startup; no source writes)");
+                    return 0;
+                }
+                if (args.Length > 0 && args[0] == "--route-visibility-only")
+                {
+                    RouteVisibilityChecks.Run();
+                    Console.WriteLine("PASS route visibility checks (no GUI startup; no source writes)");
+                    return 0;
+                }
                 if (args.Length > 0 && args[0] == "--gameplay-only")
                 {
                     TestGameplaySoundRelationships();
@@ -37,7 +54,11 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                     return 0;
                 }
                 TestCameraPathVisibility();
+                ScreenshotShortcutChecks.Run();
+                LoadingThreadChecks.Run();
+                RouteVisibilityChecks.Run();
                 TestGameplaySoundRelationships();
+                SelectionBoundsChecks.Run(@"D:\Games\LEGO Racers\GAMEDATA\RACEC1R0");
                 AnimationChecks.Run(
                     args.Length > 1 ? args[1] : @"D:\Games\LEGO Racers\GAMEDATA\RACEC2R2",
                     args.Length > 2 ? args[2] : @"D:\Games\LEGO Racers\GAMEDATA\RACEC0R0");

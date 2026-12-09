@@ -20,6 +20,20 @@ namespace LR1TrackEditor.Scene.Tests
 
         private static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--billboards-only")
+            {
+                try
+                {
+                    BillboardChecks.Run(args.Length > 1 ? args[1] : @"D:\Games\LEGO Racers\GAMEDATA", Assert);
+                    Console.WriteLine("PASS " + s_passed + " billboard checks (no GUI startup; no source writes)");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FAIL after " + s_passed + " checks: " + ex);
+                    return 1;
+                }
+            }
             if (args.Length > 0 && string.Equals(args[0], "--history-only", StringComparison.OrdinalIgnoreCase))
             {
                 try

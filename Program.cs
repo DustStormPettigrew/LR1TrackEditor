@@ -2,29 +2,36 @@ namespace LR1TrackEditor
 {
     using Avalonia;
     using System;
-    using System.IO;
     using System.Runtime.InteropServices;
     using System.Threading;
 
     internal static class Program
     {
-		private static int s_ownedThreadFailure;
+        private static int s_ownedThreadFailure;
 
         [STAThread]
         private static int Main(string[] args)
         {
+            using SessionLog log = SessionLog.Start();
+            int exitCode = 1;
             try
             {
-                return Run(args);
+                Console.WriteLine("Track Editor version: " + typeof(Program).Assembly.GetName().Version);
+                exitCode = Run(args, log);
+                return exitCode;
             }
             catch (Exception ex)
             {
-                LogStartupException(ex);
+                Console.Error.WriteLine("Fatal exception on the main/render thread:" + Environment.NewLine + ex);
                 return 1;
+            }
+            finally
+            {
+                Console.WriteLine("Track Editor exiting with code " + exitCode);
             }
         }
 
-        private static int Run(string[] args)
+        private static int Run(string[] args, SessionLog log)
         {
             if (OperatingSystem.IsLinux())
                 Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "x11");
@@ -38,8 +45,11 @@ namespace LR1TrackEditor
 
             if (Settings.Default.ShowConsole && OperatingSystem.IsWindows())
             {
-                AllocConsole();
-                Console.Title = "Console window";
+                if (AllocConsole())
+                {
+                    log.AttachConsole();
+                    Console.Title = "Track Editor console";
+                }
             }
 
             // Start Avalonia UI on a background thread.
@@ -51,7 +61,7 @@ namespace LR1TrackEditor
                 }
                 catch (Exception ex)
                 {
-                    LogStartupException(ex);
+                    Console.Error.WriteLine("Fatal exception on the Avalonia UI thread:" + Environment.NewLine + ex);
                     Interlocked.Exchange(ref s_ownedThreadFailure, 1);
                 }
             });
@@ -98,13 +108,6 @@ namespace LR1TrackEditor
             => AppBuilder.Configure<App>()
                 .UsePlatformDetect()
                 .LogToTrace();
-
-        private static void LogStartupException(Exception ex)
-        {
-            string text = ex.ToString();
-            Console.Error.WriteLine(text);
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "track-editor-startup-error.log"), text);
-        }
 
         [DllImport("kernel32.dll")]
         private static extern bool AllocConsole();

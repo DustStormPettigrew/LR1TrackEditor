@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using LR1Tools.Scene.Contracts;
@@ -51,6 +52,7 @@ namespace LR1TrackEditor.Scene
     {
         public IReadOnlyList<TrackRenderMesh> Meshes { get; init; } = Array.Empty<TrackRenderMesh>();
         public IReadOnlyList<TrackRenderObject> Objects { get; init; } = Array.Empty<TrackRenderObject>();
+        public IReadOnlyList<TrackRenderBillboard> Billboards { get; init; } = Array.Empty<TrackRenderBillboard>();
 
         public static TrackRenderData FromScene(TrackScene scene)
         {
@@ -80,8 +82,48 @@ namespace LR1TrackEditor.Scene
                     }).ToArray(),
                     Indices = mesh.Indices.ToArray()
                 }).ToArray(),
-                Objects = objects.ToArray()
+                Objects = objects.ToArray(),
+                Billboards = scene.Objects.Where(item => item.Visible
+                    && item.Metadata.TryGetValue("NativeType", out string type) && type == "Billboard")
+                    .Select(item => CreateBillboard(item, scene)).ToArray()
             };
+        }
+
+        private static TrackRenderBillboard CreateBillboard(TrackObject item, TrackScene scene)
+        {
+            TrackMaterialAnimation animation = scene.MaterialAnimations.FirstOrDefault(candidate =>
+                !string.IsNullOrEmpty(item.MaterialAnimationRef) && candidate.Id == item.MaterialAnimationRef
+                && string.Equals(candidate.SourcePath, item.AnimationSourcePath, StringComparison.OrdinalIgnoreCase));
+            Vector3? axis = null;
+            if (item.Metadata.TryGetValue("AxisLocked", out string locked) && locked == "true"
+                && item.Metadata.TryGetValue("PivotAxis", out string value))
+            {
+                string[] parts = value.Split(',');
+                if (parts.Length == 3 && TryFloat(parts[0], out float x) && TryFloat(parts[1], out float y)
+                    && TryFloat(parts[2], out float z)) axis = new Vector3(x, y, z);
+            }
+            return new TrackRenderBillboard
+            {
+                Name = item.Name, SourcePath = item.SourcePath, Position = item.Transform.Position,
+                MaterialName = item.MaterialName, PivotAxis = axis,
+                Width = ReadFloat(item, "Width", 0), Height = ReadFloat(item, "Height", 0),
+                CullRadius = ReadFloat(item, "CullRadius", float.MaxValue),
+                DurationFrames = animation?.FrameCount ?? 0, FrameRate = animation?.Speed ?? 0,
+                MaterialKeys = animation?.Frames.Select(frame => new TrackRenderMaterialKey
+                {
+                    Frame = frame.FrameIndex, MaterialName = frame.MaterialName
+                }).ToArray() ?? Array.Empty<TrackRenderMaterialKey>()
+            };
+        }
+
+        private static float ReadFloat(TrackObject item, string key, float fallback)
+        {
+            return item.Metadata.TryGetValue(key, out string value) && TryFloat(value, out float result) ? result : fallback;
+        }
+
+        private static bool TryFloat(string value, out float result)
+        {
+            return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result) && float.IsFinite(result);
         }
 
         private static void AddObjects(List<TrackRenderObject> destination, IEnumerable<TrackObject> source, TrackRenderObjectKind kind)

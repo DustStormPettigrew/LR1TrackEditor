@@ -13,6 +13,8 @@ using LR1Tools.Scene.Assembly;
     using System.IO;
     using System.Linq;
     using System.Runtime.InteropServices;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     public enum ViewerSelectionType
     {
@@ -23,11 +25,19 @@ using LR1Tools.Scene.Assembly;
         SceneObject
     }
 
-    public class GameView : Game
+    public partial class GameView : Game
     {
+        private SceneModelRenderer modelRenderer;
+
+        internal void DrawModelPart(Model model, ModelPart part, BasicEffect effect, Material material)
+        {
+            this.modelRenderer.Draw(model, part, effect, material);
+        }
         private const int SW_HIDE = 0;
         private const int SW_SHOW = 5;
         private readonly GraphicsDeviceManager graphics;
+        private readonly GameThreadDispatcher m_gameThread = new GameThreadDispatcher();
+        private int m_screenshotPending;
         public BasicEffect basicEffect;
         private BasicEffect backgrnd;
         public RasterizerState rasterizerstate;
@@ -46,6 +56,7 @@ using LR1Tools.Scene.Assembly;
         public bool doVertexColors;
         public bool doDrawPWB = true;
         public bool doDrawRRB = true;
+        public bool doDrawGHB = true;
         public bool doDrawSKB = true;
         public bool doDrawStaticObj = false;
         public bool doDrawAnimObj = false;
@@ -219,6 +230,7 @@ using LR1Tools.Scene.Assembly;
         {
             LRVector3 position;
             this.basicEffect.World = Matrix.Identity;
+            this.modelRenderer.BeginFrame(this.cameraPosition);
             base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
             Microsoft.Xna.Framework.Color color = LR1TrackEditor.Settings.Default.BackgroundXnaColor;
             if ((this.skbmesh != null) && this.doDrawSKB)
@@ -360,6 +372,8 @@ using LR1Tools.Scene.Assembly;
                     this.DrawScene(extraScene);
                 }
             }
+            this.DrawSceneBillboards();
+            this.modelRenderer.CompleteFrame();
             this.DrawSelectedSceneObjectBounds();
             this.DrawStagedComparisonOverlay();
             this.DrawRaceInspectionOverlay();
@@ -596,7 +610,7 @@ using LR1Tools.Scene.Assembly;
             }
 
             Vector3? selectedViewerPosition = this.GetSelectedViewerPosition();
-            if (selectedViewerPosition != null)
+            if (selectedViewerPosition != null && this.IsSelectedViewerVisible())
             {
                 Microsoft.Xna.Framework.Color selectionColor = Microsoft.Xna.Framework.Color.White;
                 this.DrawPositionMarkers(new List<Vector3> { selectedViewerPosition.Value }, selectionColor, 12f);
@@ -606,6 +620,71 @@ using LR1Tools.Scene.Assembly;
             }
 
             base.Draw(gameTime);
+            SavePendingScreenshot();
+        }
+
+        public void RequestScreenshot(bool copyToClipboard = false)
+        {
+            // Capture on the render thread once the next completed frame is available.
+            Interlocked.Or(ref m_screenshotPending, copyToClipboard ? 2 : 1);
+        }
+
+        public Task InvokeOnGameThreadAsync(Action action) => m_gameThread.InvokeAsync(action);
+
+        public Task LoadFileAsync(string path, int filterIndex)
+        {
+            return InvokeOnGameThreadAsync(() =>
+            {
+                try
+                {
+                    Utils.LoadFile(path, filterIndex);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("Failed to load " + path + ": " + ex);
+                    ClearTrackData();
+                    form?.ClearEdits(null);
+                    form?.refreshPWB(false);
+                    form?.refreshRRB();
+                    form?.refreshTRB();
+                    form?.refreshWDB();
+                    throw;
+                }
+            });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                m_gameThread.Dispose();
+                this.modelRenderer?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private void SavePendingScreenshot()
+        {
+            int requests = Interlocked.Exchange(ref m_screenshotPending, 0);
+            if (requests == 0)
+                return;
+            try
+            {
+                byte[] png = ViewportScreenshot.Capture(GraphicsDevice);
+                if ((requests & 2) != 0)
+                    form?.CopyScreenshotToClipboard(png);
+                if ((requests & 1) != 0)
+                {
+                    string path = ViewportScreenshot.Save(png, currentRABfile);
+                    Console.WriteLine("Screenshot saved: " + path);
+                    form?.ReportScreenshot(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Screenshot failed: " + ex);
+                form?.ReportScreenshot(null, ex.Message);
+            }
         }
 
         private HashSet<int> GetSelectedCheckpointLinks()
@@ -726,37 +805,44 @@ using LR1Tools.Scene.Assembly;
             base.GraphicsDevice.DepthStencilState = DepthStencilState.None;
             try
             {
-                var graphLines = new List<VertexPTC>();
-                foreach (RaceInspectionCheckpoint checkpoint in this.raceInspection.Checkpoints)
+                if (this.doDrawCPB)
                 {
-                    Vector3 position = ToXnaVector(checkpoint.Position);
-                    DrawPositionMarkers(new List<Vector3> { position }, new Microsoft.Xna.Framework.Color(255, 185, 40),
-                        checkpoint.Index == this.selectedCheckpointIndex ? 12f : 5f);
-                    if (checkpoint.TravelDirection.LengthSquared() > 0.0001f)
-                        DrawVectorLine(position, ToXnaVector(checkpoint.TravelDirection),
-                            new Microsoft.Xna.Framework.Color(255, 120, 35), 18f);
-                    for (int slot = 0; slot < Math.Min(3, checkpoint.Links.Count); slot++)
+                    var graphLines = new List<VertexPTC>();
+                    foreach (RaceInspectionCheckpoint checkpoint in this.raceInspection.Checkpoints)
                     {
-                        int target = checkpoint.Links[slot];
-                        if (target < 0 || target >= this.raceInspection.Checkpoints.Count) continue;
-                        Microsoft.Xna.Framework.Color color = slot == 0
-                            ? new Microsoft.Xna.Framework.Color(255, 210, 60)
-                            : new Microsoft.Xna.Framework.Color(185, 120, 255);
-                        graphLines.Add(new VertexPTC(position, color));
-                        graphLines.Add(new VertexPTC(ToXnaVector(this.raceInspection.Checkpoints[target].Position), color));
+                        Vector3 position = ToXnaVector(checkpoint.Position);
+                        DrawPositionMarkers(new List<Vector3> { position }, new Microsoft.Xna.Framework.Color(255, 185, 40),
+                            checkpoint.Index == this.selectedCheckpointIndex ? 12f : 5f);
+                        if (checkpoint.TravelDirection.LengthSquared() > 0.0001f)
+                            DrawVectorLine(position, ToXnaVector(checkpoint.TravelDirection),
+                                new Microsoft.Xna.Framework.Color(255, 120, 35), 18f);
+                        for (int slot = 0; slot < Math.Min(3, checkpoint.Links.Count); slot++)
+                        {
+                            int target = checkpoint.Links[slot];
+                            if (target < 0 || target >= this.raceInspection.Checkpoints.Count) continue;
+                            Microsoft.Xna.Framework.Color color = slot == 0
+                                ? new Microsoft.Xna.Framework.Color(255, 210, 60)
+                                : new Microsoft.Xna.Framework.Color(185, 120, 255);
+                            graphLines.Add(new VertexPTC(position, color));
+                            graphLines.Add(new VertexPTC(ToXnaVector(this.raceInspection.Checkpoints[target].Position), color));
+                        }
                     }
+                    DrawLineList(graphLines);
                 }
-                DrawLineList(graphLines);
 
-                foreach (RaceInspectionStart start in this.raceInspection.Starts)
+                if (this.doDrawSPB)
                 {
-                    Microsoft.Xna.Framework.Color color = start.Index == this.selectedStartPositionKey
-                        ? Microsoft.Xna.Framework.Color.White : new Microsoft.Xna.Framework.Color(70, 190, 255);
-                    DrawWireBox(ToXnaVector(start.Position), ToXnaVector(RaceInspection.HeuristicKartHalfExtents), color);
+                    foreach (RaceInspectionStart start in this.raceInspection.Starts)
+                    {
+                        Microsoft.Xna.Framework.Color color = start.Index == this.selectedStartPositionKey
+                            ? Microsoft.Xna.Framework.Color.White : new Microsoft.Xna.Framework.Color(70, 190, 255);
+                        DrawWireBox(ToXnaVector(start.Position), ToXnaVector(RaceInspection.HeuristicKartHalfExtents), color);
+                    }
                 }
 
                 RaceInspectionPath path = this.selectedRaceInspectionPath;
-                if (path?.Points.Count > 1)
+                bool pathVisible = this.IsRaceInspectionPathVisible(path);
+                if (pathVisible && path.Points.Count > 1)
                 {
                     Microsoft.Xna.Framework.Color pathColor = path.Kind == RaceInspectionPathKind.RrbRoute
                         ? new Microsoft.Xna.Framework.Color(80, 240, 120)
@@ -769,11 +855,12 @@ using LR1Tools.Scene.Assembly;
                         base.GraphicsDevice.DrawUserPrimitives<VertexPTC>(PrimitiveType.LineStrip, pathVertices, 0,
                             pathVertices.Length - 1, VertexPTC.VertexDeclaration);
                     }
-                    DrawPositionMarkers(path.CheckpointCrossings.Select(crossing => ToXnaVector(crossing.Position)).ToList(),
-                        Microsoft.Xna.Framework.Color.Yellow, 6f);
+                    if (this.doDrawCPB)
+                        DrawPositionMarkers(path.CheckpointCrossings.Select(crossing => ToXnaVector(crossing.Position)).ToList(),
+                            Microsoft.Xna.Framework.Color.Yellow, 6f);
                 }
 
-                if (this.raceInspectionSample != null)
+                if (pathVisible && this.raceInspectionSample != null)
                 {
                     Vector3 position = ToXnaVector(this.raceInspectionSample.Position);
                     DrawPositionMarkers(new List<Vector3> { position }, Microsoft.Xna.Framework.Color.White, 12f);
@@ -782,13 +869,44 @@ using LR1Tools.Scene.Assembly;
                         new Microsoft.Xna.Framework.Color(180, 230, 255));
                 }
 
-                if (this.selectedRaceInspectionIssue?.Position is System.Numerics.Vector3 issuePosition)
+                if (this.IsRaceInspectionIssueVisible(this.selectedRaceInspectionIssue) &&
+                    this.selectedRaceInspectionIssue?.Position is System.Numerics.Vector3 issuePosition)
                     DrawPositionMarkers(new List<Vector3> { ToXnaVector(issuePosition) }, Microsoft.Xna.Framework.Color.Red, 18f);
             }
             finally
             {
                 base.GraphicsDevice.DepthStencilState = previousDepth;
             }
+        }
+
+        private bool IsRaceInspectionPathVisible(RaceInspectionPath path)
+        {
+            if (path == null) return false;
+            if (path.Kind == RaceInspectionPathKind.GhbTimeTrialGhost) return this.doDrawGHB;
+            if (path.Kind != RaceInspectionPathKind.RrbRoute) return true;
+            return this.doDrawRRB && this.rrbs.Any(route => route?.display == true &&
+                string.Equals(route.filepath, path.SourcePath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private bool IsRaceInspectionIssueVisible(RaceInspectionIssue issue)
+        {
+            if (issue == null) return false;
+            if (issue.CheckpointIndex.HasValue && !this.doDrawCPB) return false;
+            if (issue.StartIndex.HasValue && !this.doDrawSPB) return false;
+            return string.IsNullOrWhiteSpace(issue.PathId) || this.IsRaceInspectionPathVisible(
+                this.raceInspection?.Paths.FirstOrDefault(path => path.Id == issue.PathId));
+        }
+
+        private bool IsSelectedViewerVisible()
+        {
+            if (this.editingRRBindex >= 0 && this.editingRRBindex < this.rrbs.Count && this.selectedRRBPointIndex != -1)
+                return this.doDrawRRB && this.rrbs[this.editingRRBindex]?.display == true;
+            return this.selectedViewerObject switch
+            {
+                ViewerSelectionType.StartPosition => this.doDrawSPB,
+                ViewerSelectionType.Checkpoint => this.doDrawCPB,
+                _ => true
+            };
         }
 
         private void DrawLineList(List<VertexPTC> lines)
@@ -1438,6 +1556,7 @@ using LR1Tools.Scene.Assembly;
             this.width = base.GraphicsDevice.Viewport.Width;
             this.rasterizerstate = RasterizerState.CullClockwise;
             this.basicEffect = new BasicEffect(base.GraphicsDevice);
+            this.modelRenderer = new SceneModelRenderer(base.GraphicsDevice);
             this.RefreshProjectionSettings();
             this.cameraPosition = new Vector3(200f, -200f, 20f);
             this.backgrnd = new BasicEffect(base.GraphicsDevice)
@@ -1673,7 +1792,7 @@ using LR1Tools.Scene.Assembly;
                 this.sceneMabs.Clear();
                 this.sceneAdbs.Clear();
                 this.sceneSdbs.Clear();
-                this.animatedObjects.Clear();
+                this.animatedObjects = new List<AnimatedObjectEntry>();
                 this.animatedObjectPlaybacks.Clear();
             }
 
@@ -2124,7 +2243,7 @@ using LR1Tools.Scene.Assembly;
 
         public void RebuildSceneObjects()
         {
-            this.sceneObjects.Clear();
+            var entries = new List<SceneObjectEntry>();
             List<WDB> scenes = new List<WDB>();
             if (this.wdb != null)
             {
@@ -2144,7 +2263,7 @@ using LR1Tools.Scene.Assembly;
                         return;
                     }
 
-                    this.sceneObjects.Add(new SceneObjectEntry
+                    entries.Add(new SceneObjectEntry
                     {
                         Id = this.GetAnimatedObjectId(scene, objectName, objectType),
                         ObjectName = objectName,
@@ -2197,11 +2316,12 @@ using LR1Tools.Scene.Assembly;
                     AddEntry(current.Key, modelName, AnimatedObjectType.AnimatedModel, current.Value);
                 }
             }
+            this.sceneObjects = entries;
         }
 
         public void RebuildAnimatedObjects()
         {
-            this.animatedObjects.Clear();
+            var entries = new List<AnimatedObjectEntry>();
             HashSet<string> addedIds = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase);
             List<WDB> scenes = new List<WDB>();
             if (this.wdb != null)
@@ -2288,7 +2408,7 @@ using LR1Tools.Scene.Assembly;
                         return;
                     }
 
-                    this.animatedObjects.Add(entry);
+                    entries.Add(entry);
                 }
 
                 foreach (KeyValuePair<string, WDB_StaticModel> current in scene.StaticModels)
@@ -2354,7 +2474,8 @@ using LR1Tools.Scene.Assembly;
                 }
             }
 
-            HashSet<string> validIds = new HashSet<string>(this.animatedObjects.Select(entry => entry.Id), StringComparer.InvariantCultureIgnoreCase);
+            this.animatedObjects = entries;
+            HashSet<string> validIds = new HashSet<string>(entries.Select(entry => entry.Id), StringComparer.InvariantCultureIgnoreCase);
             foreach (string key in this.animatedObjectPlaybacks.Keys.Where(key => !validIds.Contains(key)).ToList())
             {
                 this.animatedObjectPlaybacks.Remove(key);
@@ -2661,7 +2782,7 @@ using LR1Tools.Scene.Assembly;
             this.sceneMabs.Clear();
             this.sceneAdbs.Clear();
             this.sceneSdbs.Clear();
-            this.animatedObjects.Clear();
+            this.animatedObjects = new List<AnimatedObjectEntry>();
             this.animatedObjectPlaybacks.Clear();
             this.spb = null;
             this.cpb = null;
@@ -2690,12 +2811,13 @@ using LR1Tools.Scene.Assembly;
                 DisposeModelBuffers(collisionModel?.Model);
             }
             this.collisionModels.Clear();
-            this.sceneObjects.Clear();
-            this.animatedObjects.Clear();
+            this.sceneObjects = new List<SceneObjectEntry>();
+            this.animatedObjects = new List<AnimatedObjectEntry>();
             this.animatedObjectPlaybacks.Clear();
             this.currentPWBfile = "";
             this.currentWDBfile = "";
             this.currentRABfile = "";
+            this.form?.SetLoadedCourse(null);
             this.currentGDBfile = "";
             this.currentmatfile = "";
             this.currentSKBfile = "";
@@ -2729,7 +2851,7 @@ using LR1Tools.Scene.Assembly;
             direction.Normalize();
             Ray input = new Ray(position, direction);
             float maxValue = float.MaxValue;
-            if (this.editmode == 2 && this.rrbEditMode)
+            if (this.editmode == 2 && this.rrbEditMode && this.doDrawRRB)
             {
                 int selectedPathIndex = -1;
                 int selectedPointIndex = -1;
@@ -2783,7 +2905,7 @@ using LR1Tools.Scene.Assembly;
             {
                 ViewerSelectionType selectedType = ViewerSelectionType.None;
                 int selectedIndex = -1;
-                if (this.spb?.StartPositions != null)
+                if (this.doDrawSPB && this.spb?.StartPositions != null)
                 {
                     foreach (KeyValuePair<int, SPB_StartPosition> current in this.spb.StartPositions)
                     {
@@ -2799,7 +2921,7 @@ using LR1Tools.Scene.Assembly;
                     }
                 }
 
-                if (this.cpb?.Checkpoints != null)
+                if (this.doDrawCPB && this.cpb?.Checkpoints != null)
                 {
                     for (int i = 0; i < this.cpb.Checkpoints.Length; i++)
                     {
@@ -3058,6 +3180,7 @@ using LR1Tools.Scene.Assembly;
         {
             HideDefaultGameWindow();
             ApplyPendingSurfaceReset();
+            m_gameThread.RunPending();
             InputHandler.handleinput(this);
             this.form.updateCameraPosition(this.cameraPosition);
             Vector3 vector = new Vector3((float)(Math.Sin(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)(Math.Cos(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)Math.Sin(3.1415926535897931 * this.Pitch));

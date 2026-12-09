@@ -38,6 +38,9 @@
           <MenuItem Header="Compare with Source _Directory..." Click="MenuOpenStagedBuildDirectory_Click"/>
         </MenuItem>
         <Separator/>
+        <MenuItem Header="Save 3D View Screenshot" InputGesture="F12" Click="MenuSaveScreenshot_Click"/>
+        <MenuItem Header="Copy 3D View to Clipboard" InputGesture="Ctrl+F12" Click="MenuCopyScreenshot_Click"/>
+        <Separator/>
         <MenuItem Header="Save..." Click="MenuSaveOptions_Click"/>
         <Separator/>
         <MenuItem Header="_Save">
@@ -85,11 +88,15 @@
     <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0"
             BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}"
             Height="28">
-      <StackPanel Orientation="Horizontal" Margin="6,0" VerticalAlignment="Center" Spacing="16">
-        <TextBlock x:Name="CameraPositionLabel" FontSize="11" Text="Camera: 0, 0, 0"/>
-        <TextBlock x:Name="CameraSpeedLabel" FontSize="11" Text="Speed: 2"/>
-        <TextBlock x:Name="DirtyFilesLabel" FontSize="11" Text="" TextTrimming="CharacterEllipsis"/>
-      </StackPanel>
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="6,0" VerticalAlignment="Center">
+        <TextBlock x:Name="LoadedCourseLabel" Grid.Column="0" FontSize="11" Text="Course: none"
+                   MaxWidth="220" Margin="0,0,16,0" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="CameraPositionLabel" Grid.Column="1" FontSize="11" Text="Camera: 0, 0, 0" Margin="0,0,16,0"/>
+        <TextBlock x:Name="CameraSpeedLabel" Grid.Column="2" FontSize="11" Text="Speed: 2" Margin="0,0,16,0"/>
+        <TextBlock x:Name="DirtyFilesLabel" Grid.Column="3" FontSize="11" Text="" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="ScreenshotStatusLabel" Grid.Column="4" FontSize="11" MaxWidth="280"
+                   Margin="8,0,0,0" TextTrimming="CharacterEllipsis"/>
+      </Grid>
     </Border>
 
     <Grid>
@@ -127,6 +134,7 @@
 
       <!-- General Tab -->
       <TabItem Header="General">
+        <ScrollViewer>
         <StackPanel Margin="8" Spacing="8">
           <Border BorderBrush="#808080" BorderThickness="1" Padding="8">
             <StackPanel Spacing="6">
@@ -153,7 +161,11 @@
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralSkyboxesCheckBox" Content="Skyboxes"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
-          <CheckBox x:Name="GeneralAIPathsCheckBox" Content="Racer Route Records"
+          <CheckBox x:Name="GeneralAIPathsCheckBox" Content="Racer Route Display"
+                    IsThreeState="True" ToolTip.Tip="Controls NPC route paths, ghost paths, start positions, checkpoint nodes, and checkpoint volumes. Individual NPC route visibility is set on the Racer Route Records tab."
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralRacerRouteObjectsCheckBox" Content="Racer Route Objects"
+                    IsThreeState="True" ToolTip.Tip="Controls Start Positions, Checkpoints, and Hazards in the View menu."
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralCameraPathCheckBox" Content="Camera Path" IsEnabled="False"
                     x:DataType="local:CameraPathEntry"
@@ -163,11 +175,15 @@
           <CheckBox x:Name="GeneralBoundingVolumesCheckBox" Content="Bounding Volumes"
                     IsThreeState="True" ToolTip.Tip="Controls the Collision Volumes, Checkpoints, and Triggers selections on the Volumes tab."
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralTriggerVolumesCheckBox" Content="Trigger Volumes"
+                    IsThreeState="True" ToolTip.Tip="Controls Environment Trigger and Main Trigger on the Triggers tab."
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralPowerupBricksCheckBox" Content="Power-up Bricks"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
             </StackPanel>
           </Border>
         </StackPanel>
+        </ScrollViewer>
       </TabItem>
 
       <!-- SKB Tab -->

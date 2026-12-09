@@ -214,6 +214,7 @@
 
             KeyboardState keyboardState = KeyboardHelper.GetState();
             bool controlDown = keyboardState.IsKeyDown(Keys.LeftControl) || keyboardState.IsKeyDown(Keys.RightControl);
+            form.UpdateScreenshotShortcut(keyboardState.IsKeyDown(Keys.F12), controlDown);
             if (controlDown && isKeyPressed(Keys.O))
             {
                 form.OpenFileWithWarning();

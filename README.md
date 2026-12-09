@@ -12,6 +12,20 @@ dotnet build .\LR1TrackEditor.csproj -c Release
 
 Windows builds use MonoGame WindowsDX. macOS and Linux builds use MonoGame DesktopGL. The 3D viewer is embedded in the editor on Windows and through X11/XWayland on Linux; the macOS build currently opens it in a separate MonoGame window.
 
+## Course display and screenshots
+
+The title and status bars show the loaded course's RAB filename. Choose **File → Save 3D View Screenshot** or press **F12** to save the current 3D view as a PNG in your Pictures folder. Screenshot filenames include the course and timestamp; the status bar and log show the saved file location. Hover over the screenshot status message for the full path.
+
+Choose **File → Copy 3D View to Clipboard** or press **Ctrl+F12** to copy the view as an image for pasting with **Ctrl+V**. Copying does not create a file in Pictures. Both shortcuts work from editor controls and the native 3D view while the editor is focused.
+
+## Troubleshooting logs
+
+Every launch writes a timestamped `track-editor-*.log` in the user's local application data directory under `LR1TrackEditor/Logs` (`%LOCALAPPDATA%\LR1TrackEditor\Logs` on Windows). If that directory is unavailable, the editor tries `LR1TrackEditor/Logs` under the system temporary directory. The console prints the active log path. The newest ten session logs are retained.
+
+Logging is always enabled, including when **Show Console** is off. Logs include console output and errors, Avalonia/Trace diagnostics, timestamps, thread IDs, runtime information, and full exception details for managed crashes on the main/render thread, UI thread, or other threads. Writes are flushed immediately, including messages without a trailing newline. Logging failures do not prevent the editor from running.
+
+After a crash, share the newest log and the action that triggered it. Native graphics/driver crashes and forced process termination may leave only the messages leading up to the failure. This replaces the previous `track-editor-startup-error.log` beside the executable.
+
 ## Single-file publishing
 
 Self-contained profiles are included for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`. For example:

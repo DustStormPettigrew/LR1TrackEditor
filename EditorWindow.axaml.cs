@@ -53,6 +53,7 @@ namespace LR1TrackEditor
         private bool m_refreshingSelectionFields;
         private bool m_updatingDisplayGroupChecks;
         private bool m_updatingGameplayFields;
+        private int m_openFileRequestPending;
         private readonly object m_editLock = new object();
         private readonly TrackEditHistory m_editHistory = new TrackEditHistory();
         private readonly Dictionary<object, string> m_assetKeys = new Dictionary<object, string>(ReferenceEqualityComparer.Instance);
@@ -68,6 +69,8 @@ namespace LR1TrackEditor
         {
             InitializeComponent();
             AddHandler(InputElement.KeyDownEvent, EditorWindow_KeyDown, RoutingStrategies.Tunnel);
+            AddHandler(InputElement.KeyUpEvent, EditorWindow_KeyUp, RoutingStrategies.Tunnel);
+            Closed += (_, _) => m_clipboardScreenshot?.Dispose();
 
             (int w, int h) = Settings.Default.GetWindowSize();
             Width = w;
@@ -82,6 +85,7 @@ namespace LR1TrackEditor
             Deactivated += (_, _) =>
             {
                 m_containsFocus = false;
+                UpdateScreenshotShortcut(false, false);
                 m_gameSurfaceInputActive = false;
                 if (m_game != null)
                     InputHandler.ReleaseViewerInput(m_game);
@@ -208,6 +212,7 @@ namespace LR1TrackEditor
         public bool IsVertexColorsChecked { get; private set; } = true;
         public bool IsPowerupsChecked { get; private set; } = true;
         public bool IsAIPathsChecked { get; private set; } = true;
+        public bool IsGhostPathsChecked { get; private set; } = true;
         public bool IsStaticObjectsChecked { get; private set; } = false;
         public bool IsAnimatedObjectsChecked { get; private set; } = false;
         public bool IsCollisionChecked { get; private set; } = false;
@@ -228,6 +233,7 @@ namespace LR1TrackEditor
                 IsVertexColorsChecked = m_game.doVertexColors;
                 IsPowerupsChecked = m_game.doDrawPWB;
                 IsAIPathsChecked = m_game.doDrawRRB;
+                IsGhostPathsChecked = m_game.doDrawGHB;
                 IsStaticObjectsChecked = m_game.doDrawStaticObj;
                 IsAnimatedObjectsChecked = m_game.doDrawAnimObj;
                 IsCollisionChecked = m_game.doDrawCollision;
@@ -266,12 +272,25 @@ namespace LR1TrackEditor
                     GeneralTexturesCheckBox.IsChecked = IsTexturesChecked;
                     GeneralVertexColorsCheckBox.IsChecked = IsVertexColorsChecked;
                     GeneralSkyboxesCheckBox.IsChecked = IsSkyboxChecked;
-                    GeneralAIPathsCheckBox.IsChecked = IsAIPathsChecked;
+                    int routeDisplayCount = (IsAIPathsChecked ? 1 : 0) + (IsGhostPathsChecked ? 1 : 0) +
+                        (IsStartPositionsChecked ? 1 : 0) + (IsCheckpointsChecked ? 1 : 0) +
+                        (IsCheckpointMeshesChecked ? 1 : 0);
+                    GeneralAIPathsCheckBox.IsChecked = routeDisplayCount == 0 ? false : routeDisplayCount == 5 ? true : null;
+                    int routeObjectCount = (IsStartPositionsChecked ? 1 : 0) +
+                        (IsCheckpointsChecked ? 1 : 0) + (IsHazardsChecked ? 1 : 0);
+                    GeneralRacerRouteObjectsCheckBox.IsChecked = routeObjectCount == 0 ? false : routeObjectCount == 3 ? true : null;
                     GeneralEmittersCheckBox.IsChecked = IsEmittersChecked;
                     CollisionVolumesCheckBox.IsChecked = IsCollisionChecked;
                     CheckpointVolumesCheckBox.IsChecked = IsCheckpointMeshesChecked;
                     TriggerVolumesCheckBox.IsChecked = IsTriggerVolumesChecked;
                     GeneralBoundingVolumesCheckBox.IsChecked = GetBoundingVolumesState();
+                    if (m_game != null)
+                    {
+                        GeneralTriggerVolumesCheckBox.IsChecked = m_game.doDrawEnvironmentTRB == m_game.doDrawMainTRB
+                            ? m_game.doDrawEnvironmentTRB : null;
+                        TriggerEnvironmentCheckBox.IsChecked = m_game.doDrawEnvironmentTRB;
+                        TriggerMainCheckBox.IsChecked = m_game.doDrawMainTRB;
+                    }
                     GeneralPowerupBricksCheckBox.IsChecked = IsPowerupsChecked;
                     GeneralFoVTextBox.Text = Settings.Default.FoV.ToString(Ci);
                     GeneralRenderDistanceTextBox.Text = Settings.Default.RenderDistance.ToString(Ci);
@@ -496,7 +515,7 @@ namespace LR1TrackEditor
 
         public void SetTabControlEnabled(bool value)
         {
-            Dispatcher.UIThread.Post(() => MainTabControl.IsEnabled = value);
+            Dispatcher.UIThread.Post(() => MainTabControl.IsEnabled = value && m_loadRequestsPending == 0);
         }
 
         public void refreshPWB(bool reselect = false)
@@ -599,51 +618,48 @@ namespace LR1TrackEditor
             });
         }
 
-        public void refreshWDB()
+        public async void refreshWDB()
         {
             refreshCameraPaths();
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (m_game == null) return;
-                m_game.RebuildSceneObjects();
-                refreshStaticObjects();
-                m_game.RebuildAnimatedObjects();
-                int animCount = m_game.GetAnimatedSceneModelCount();
-                if (animCount > 0) animatedObjectsToolStripItemChecked = true;
-
-                AnimatedObjectListBox.ItemsSource = m_game.animatedObjects
-                    .OrderBy(e => e.SceneName, StringComparer.InvariantCultureIgnoreCase)
-                    .ThenBy(e => e.ObjectName, StringComparer.InvariantCultureIgnoreCase)
-                    .ToList();
-
-                AnimatedObjectAnimationComboBox.IsEnabled = false;
-                AnimatedObjectRunButton.IsEnabled = false;
-
-                if (m_game.animatedObjects.Count == 0)
-                {
-                    AnimatedObjectStatusLabel.Text = animCount > 0
-                        ? animCount.ToString(Ci) + " animated scene models loaded. No resolvable animation data matched."
-                        : "No animated scene models loaded.";
-                    return;
-                }
-                AnimatedObjectStatusLabel.Text =
-                    m_game.animatedObjects.Count.ToString(Ci) + " animatable objects loaded.\n" +
-                    animCount.ToString(Ci) + " animated scene models visible.";
-                if (AnimatedObjectListBox.ItemCount > 0)
-                    AnimatedObjectListBox.SelectedIndex = 0;
-            });
-        }
-
-        public void refreshStaticObjects()
-        {
             if (m_game == null) return;
-            var items = m_game.sceneObjects
-                .Where(item => item.ObjectType != AnimatedObjectType.AnimatedModel)
-                .OrderBy(item => item.SceneName, StringComparer.InvariantCultureIgnoreCase)
-                .ThenBy(item => item.ObjectName, StringComparer.InvariantCultureIgnoreCase)
-                .ToList();
-            StaticObjectListBox.ItemsSource = items;
-            StaticObjectStatusLabel.Text = items.Count == 0 ? "No static objects loaded." : items.Count.ToString(Ci) + " static objects loaded.";
+            try
+            {
+                await m_game.InvokeOnGameThreadAsync(() =>
+                {
+                    m_game.RebuildSceneObjects();
+                    m_game.RebuildAnimatedObjects();
+                    var staticItems = m_game.sceneObjects
+                        .Where(item => item.ObjectType != AnimatedObjectType.AnimatedModel)
+                        .OrderBy(item => item.SceneName, StringComparer.InvariantCultureIgnoreCase)
+                        .ThenBy(item => item.ObjectName, StringComparer.InvariantCultureIgnoreCase).ToList();
+                    var animatedItems = m_game.animatedObjects
+                        .OrderBy(item => item.SceneName, StringComparer.InvariantCultureIgnoreCase)
+                        .ThenBy(item => item.ObjectName, StringComparer.InvariantCultureIgnoreCase).ToList();
+                    int animCount = m_game.GetAnimatedSceneModelCount();
+                    // The UI binds completed snapshots; it never rebuilds render-owned collections.
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        StaticObjectListBox.ItemsSource = staticItems;
+                        StaticObjectStatusLabel.Text = staticItems.Count == 0 ? "No static objects loaded."
+                            : staticItems.Count.ToString(Ci) + " static objects loaded.";
+                        if (animCount > 0) animatedObjectsToolStripItemChecked = true;
+                        AnimatedObjectListBox.ItemsSource = animatedItems;
+                        AnimatedObjectAnimationComboBox.IsEnabled = false;
+                        AnimatedObjectRunButton.IsEnabled = false;
+                        AnimatedObjectStatusLabel.Text = animatedItems.Count == 0
+                            ? (animCount > 0 ? animCount.ToString(Ci) + " animated scene models loaded. No resolvable animation data matched."
+                                : "No animated scene models loaded.")
+                            : animatedItems.Count.ToString(Ci) + " animatable objects loaded.\n"
+                                + animCount.ToString(Ci) + " animated scene models visible.";
+                        if (AnimatedObjectListBox.ItemCount > 0)
+                            AnimatedObjectListBox.SelectedIndex = 0;
+                    });
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Scene object refresh failed: " + ex);
+            }
         }
 
         private void StaticObjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -727,6 +743,7 @@ namespace LR1TrackEditor
 					? "Loaded: " + (string.IsNullOrWhiteSpace(m_game.currentTargetPointPath) ? "<unknown>" : Path.GetFileName(m_game.currentTargetPointPath))
 					: "No target-point list loaded.";
                 TriggerListBox.ItemsSource = BuildTriggerEntries();
+                SyncDisplayGroupChecks();
 				string selectedInteractionId = (GameplayInteractionListBox.SelectedItem as GameplayInteractionEntry)?.Binding?.Interaction?.Id;
 				List<GameplayInteractionEntry> gameplayInteractions = GameplayInteractionBinding.Bind(
 					m_game.sceneDocument?.Scene,
@@ -1018,11 +1035,38 @@ namespace LR1TrackEditor
 
         public void OpenFileWithWarning()
         {
-            Dispatcher.UIThread.Post(async () => await OpenWithWarningAsync(1));
+            // Avalonia key events and native-viewer polling can see the same shortcut.
+            // Claim the request before posting so they cannot queue two dialogs.
+            if (Interlocked.CompareExchange(ref m_openFileRequestPending, 1, 0) != 0)
+                return;
+
+            Dispatcher.UIThread.Post(async () =>
+            {
+                try
+                {
+                    await OpenWithWarningAsync(1);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("Open file failed: " + ex);
+                    if (!m_forceClose)
+                        await ShowMessageAsync("Open failed", ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref m_openFileRequestPending, 0);
+                }
+            });
         }
 
         private void EditorWindow_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.F12)
+            {
+                e.Handled = true;
+                UpdateScreenshotShortcut(true, (e.KeyModifiers & KeyModifiers.Control) != 0);
+                return;
+            }
             if ((e.KeyModifiers & KeyModifiers.Control) != 0 && e.Key == Key.Z)
             {
                 e.Handled = true;
@@ -1072,8 +1116,18 @@ namespace LR1TrackEditor
             string path = files[0].TryGetLocalPath();
             if (path == null) return null;
 
-            await Task.Run(() => Utils.LoadFile(path, filterIndex));
-            return path;
+            try
+            {
+                await LoadSelectedFileAsync(path, filterIndex);
+                return path;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Open file failed: " + ex);
+                if (!m_forceClose)
+                    await ShowMessageAsync("Open failed", ex.Message);
+                return null;
+            }
         }
 
         public async Task<string> RequestSaveFileAsync(string filter, string defaultName)
@@ -1112,7 +1166,7 @@ namespace LR1TrackEditor
         private void MenuOpen_Click(object sender, RoutedEventArgs e)
         {
             // Let the menu popup close before showing the native file picker.
-            Dispatcher.UIThread.Post(async () => await OpenWithWarningAsync(1));
+            OpenFileWithWarning();
         }
 
         private void MenuUndo_Click(object sender, RoutedEventArgs e) => UndoEdit();
@@ -1443,11 +1497,31 @@ namespace LR1TrackEditor
             {
                 bool value = GeneralAIPathsCheckBox.IsChecked == true;
                 m_game.doDrawRRB = value;
+                m_game.doDrawGHB = value;
                 m_game.doDrawSPB = value;
+                m_game.doDrawCPB = value;
+                SetBoundingVolumeVisibility(m_game.doDrawCollision, value, m_game.doDrawTriggerCollision);
+                m_hiddenBoundingVolumeSelection = null;
                 IsAIPathsChecked = value;
+                IsGhostPathsChecked = value;
                 IsStartPositionsChecked = value;
+                IsCheckpointsChecked = value;
                 MenuAIPaths.IsChecked = value;
                 MenuStartPositions.IsChecked = value;
+                MenuCheckpoints.IsChecked = value;
+            }
+            else if (sender == GeneralRacerRouteObjectsCheckBox)
+            {
+                bool value = GeneralRacerRouteObjectsCheckBox.IsChecked == true;
+                m_game.doDrawSPB = value;
+                m_game.doDrawCPB = value;
+                m_game.doDrawHZB = value;
+                IsStartPositionsChecked = value;
+                IsCheckpointsChecked = value;
+                IsHazardsChecked = value;
+                MenuStartPositions.IsChecked = value;
+                MenuCheckpoints.IsChecked = value;
+                MenuHazards.IsChecked = value;
             }
             else if (sender == GeneralEmittersCheckBox)
             {
@@ -1459,6 +1533,12 @@ namespace LR1TrackEditor
             else if (sender == GeneralBoundingVolumesCheckBox)
             {
                 ToggleBoundingVolumes();
+            }
+            else if (sender == GeneralTriggerVolumesCheckBox)
+            {
+                bool value = GeneralTriggerVolumesCheckBox.IsChecked == true;
+                m_game.doDrawEnvironmentTRB = value;
+                m_game.doDrawMainTRB = value;
             }
             else if (sender == GeneralPowerupBricksCheckBox)
             {
@@ -1981,10 +2061,11 @@ namespace LR1TrackEditor
         // ── Triggers tab handlers ─────────────────────────────────────────────────
         private void TriggerDisplay_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
         {
-            if (m_game == null) return;
+            if (m_updatingDisplayGroupChecks || m_game == null) return;
             if (sender == TriggerEnvironmentCheckBox) m_game.doDrawEnvironmentTRB = TriggerEnvironmentCheckBox.IsChecked == true;
             else if (sender == TriggerMainCheckBox) m_game.doDrawMainTRB = TriggerMainCheckBox.IsChecked == true;
 			else if (sender == TargetPointsCheckBox) m_game.doDrawTargetPoints = TargetPointsCheckBox.IsChecked == true;
+            SyncDisplayGroupChecks();
         }
 
         private List<TriggerEntry> BuildTriggerEntries()

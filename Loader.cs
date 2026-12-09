@@ -132,7 +132,7 @@ using LR1Tools.Scene.Assembly;
                 using (var fs = File.OpenRead(path))
                     texture = Texture2D.FromStream(gd, fs);
                 // The original code used Rotate180FlipX = vertical flip
-                FlipTextureVertically(texture);
+                material.semitransparent |= FlipTextureVertically(texture);
                 if (material.hasTransparentColor)
                 {
                     ApplyTransparency(texture, material.transparentColor);
@@ -162,7 +162,7 @@ using LR1Tools.Scene.Assembly;
             return tex;
         }
 
-        private static void FlipTextureVertically(Texture2D texture)
+        private static bool FlipTextureVertically(Texture2D texture)
         {
             var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
             texture.GetData(pixels);
@@ -179,6 +179,7 @@ using LR1Tools.Scene.Assembly;
                 }
             }
             texture.SetData(pixels);
+            return pixels.Any(pixel => pixel.A < 255);
         }
 
         private static void FlipTextureHorizontally(Texture2D texture)
@@ -289,16 +290,30 @@ using LR1Tools.Scene.Assembly;
         public static LR1TrackEditor.Model loadmodel(GameView game, string modelpath, bool rotatingboundingbox = false)
         {
             Utils.WriteLine("Loading GDB: " + modelpath, ConsoleColor.DarkYellow);
-            LR1TrackEditor.Model model = new LR1TrackEditor.Model();
-            if (Path.GetExtension(modelpath).ToLower() == ".gdb")
+            LR1TrackEditor.Model model = CreateModel(new GDB(modelpath), rotatingboundingbox);
+            if (model.parts.Count == 0)
+                Utils.WriteLine("Skipping empty GDB: " + modelpath, ConsoleColor.Yellow);
+            model.parts = (from part in model.parts
+                           orderby ((part.material != null) && game.materials.ContainsKey(part.material)) && game.materials[part.material].semitransparent
+                           select part).ToList<ModelPart>();
+            if (model.numvertices > 0 && model.indices.Length > 0)
             {
-                GDB gdb = new GDB(modelpath);
+                model.CreateBuffers(game.GraphicsDevice);
+            }
+            return model;
+        }
+
+        // CPU-side desktop projection, shared by rendering and headless selection regressions.
+        public static LR1TrackEditor.Model CreateModel(GDB gdb, bool rotatingboundingbox = false)
+        {
+            ArgumentNullException.ThrowIfNull(gdb);
+            LR1TrackEditor.Model model = new LR1TrackEditor.Model();
+            {
                 model.normals = gdb.VertexColors.Length == 0;
                 model.scale = gdb.Scale;
                 List<Block> list = getBlocks(gdb.Meta);
                 if (list.Count == 0)
                 {
-                    Utils.WriteLine("Skipping empty GDB: " + modelpath, ConsoleColor.Yellow);
                     model.indices = Array.Empty<ushort>();
                     model.verticesC = Array.Empty<VertexPTC>();
                     model.verticesN = Array.Empty<VertexPTN>();
@@ -307,8 +322,10 @@ using LR1Tools.Scene.Assembly;
                     return model;
                 }
                 List<ushort> list2 = new List<ushort>();
-                List<GDB_Vertex_Color> input = new List<GDB_Vertex_Color>();
-                List<GDB_Vertex_Normal> list4 = new List<GDB_Vertex_Normal>();
+                // Resolved polygon indices address the original GDB vertex arrays. Vertex-load
+                // ranges can leave gaps, so concatenating those ranges changes the addresses.
+                List<GDB_Vertex_Color> input = new List<GDB_Vertex_Color>(gdb.VertexColors);
+                List<GDB_Vertex_Normal> list4 = new List<GDB_Vertex_Normal>(gdb.VertexNormals);
                 int num = 0;
                 while (true)
                 {
@@ -359,10 +376,11 @@ using LR1Tools.Scene.Assembly;
                                 item.numindices = indexlength;
                                 model.parts.Add(item);
                                 item = new ModelPart();
+                                // Parts address our packed triangle buffer, not the GDB vertex cache.
+                                num7 += indexlength;
                                 vertexlength = current.vertexlength;
                                 indexlength = current.indexlength;
                                 vertexstart = current.vertexstart;
-                                num7 = current.indexstart - current.vertexoffset;
                                 materialid = current.materialid;
                                 boneid = current.boneid;
                             }
@@ -381,14 +399,6 @@ using LR1Tools.Scene.Assembly;
                     if (num > 0)
                     {
                         block2 = list[num - 1];
-                    }
-                    if (model.normals)
-                    {
-                        list4.AddRange(gdb.VertexNormals.ToList<GDB_Vertex_Normal>().GetRange(current.vertexstart, current.vertexlength));
-                    }
-                    else
-                    {
-                        input.AddRange(gdb.VertexColors.ToList<GDB_Vertex_Color>().GetRange(current.vertexstart, current.vertexlength));
                     }
                     int num2 = 0;
                     while (true)
@@ -427,13 +437,6 @@ using LR1Tools.Scene.Assembly;
                         }
                     }
                 }
-            }
-            model.parts = (from part in model.parts
-                           orderby ((part.material != null) && game.materials.ContainsKey(part.material)) && game.materials[part.material].semitransparent
-                           select part).ToList<ModelPart>();
-            if (model.numvertices > 0 && model.indices.Length > 0)
-            {
-                model.CreateBuffers(game.GraphicsDevice);
             }
             model.generateBoundingBox(rotatingboundingbox);
             return model;
@@ -1366,6 +1369,7 @@ using LR1Tools.Scene.Assembly;
                 Utils.WriteLine(
                     "Headless scene: " + game.sceneRenderData.Meshes.Count + " meshes, " +
                     game.sceneRenderData.Objects.Count + " objects, " +
+                    game.sceneRenderData.Billboards.Count + " billboards, " +
                     game.sceneDocument.Assets.Count + " classified assets.",
                     ConsoleColor.DarkCyan);
             }
@@ -1748,6 +1752,7 @@ using LR1Tools.Scene.Assembly;
             game.form.refreshTRB();
             game.form.refreshAssets();
             game.form.refreshRaceInspection();
+            game.form.SetLoadedCourse(rabpath);
         }
 
         private static void PopulateGameplaySoundRelationships(GameView game, RAB_Track track, string trackDirectory, string commonDirectory, string evbPath)

@@ -44,6 +44,7 @@ namespace LR1TrackEditor
             if (IsDown(0x4F)) keys.Add(Keys.O);
             if (IsDown(0x70)) keys.Add(Keys.F1);
             if (IsDown(0x71)) keys.Add(Keys.F2);
+            if (IsDown(0x7B)) keys.Add(Keys.F12);
 
             return new KeyboardState(keys.ToArray());
         }

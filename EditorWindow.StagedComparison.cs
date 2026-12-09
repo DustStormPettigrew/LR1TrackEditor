@@ -71,12 +71,13 @@ namespace LR1TrackEditor
             try
             {
                 StagedBuildComparisonResult comparison = await Task.Run(() => StagedBuildComparison.Open(manifestPath, sourcePath));
-                await Task.Run(() => Utils.LoadFile(comparison.SourceRabPath, 1));
+                await LoadSelectedFileAsync(comparison.SourceRabPath, 1);
                 SetStagedComparison(comparison);
                 MainTabControl.SelectedItem = BuildComparisonTabItem;
             }
             catch (Exception ex)
             {
+                Console.Error.WriteLine("Staged build open failed: " + ex);
                 await ShowMessageAsync("Staged build rejected", ex.Message);
             }
         }
