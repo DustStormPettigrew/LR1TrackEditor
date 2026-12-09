@@ -14,7 +14,7 @@ matched 1999 RaceSession::Initialize behavior
                  -> GameView/MonoGame resources and Avalonia UI
 ```
 
-The canonical 1999 RAB consumption contract is matched `D:\Code\LR1\decomp_racers\LEGORacers\src\race\racesession.cpp`, `RaceSession::Initialize` (lines 183-346). The Track Editor enumerates the corresponding LibLR1 `RAB_Track` fields explicitly. Tokens `0x31` and `0x32` remain classified as runtime-unused rather than acquiring speculative names.
+The canonical 1999 RAB consumption contract is matched `D:\Code\LR1\decomp_racers\LEGORacers\src\race\racesession.cpp`, `RaceSession::Initialize` (LEGORACERS `0x00431e00`, lines 210-373 at upstream 67e8e238). The Track Editor enumerates the corresponding LibLR1 `RAB_Track` fields explicitly. Tokens `0x31` and `0x32` remain classified as runtime-unused rather than acquiring speculative names.
 
 LibLR1 owns all binary grammar and serialization. The former Track Editor-local `SKB.cs` token grammar has been removed; `SkyboxView` is only a UI view over `LibLR1.SKB`. No local binary writer or duplicate format constants remain for SKB.
 
