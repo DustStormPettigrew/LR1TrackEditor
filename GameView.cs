@@ -53,6 +53,7 @@ using LR1Tools.Scene.Assembly;
         public bool fullscreen = false;
         public bool track = false;
         public bool doTextures;
+        public bool doTextureTransparency = true;
         public bool doVertexColors;
         public bool doDrawPWB = true;
         public bool doDrawRRB = true;
@@ -194,6 +195,7 @@ using LR1Tools.Scene.Assembly;
             this.graphics = new GraphicsDeviceManager(this);
             base.Content.RootDirectory = "Content";
             this.doTextures = LR1TrackEditor.Settings.Default.doTextures;
+            this.doTextureTransparency = LR1TrackEditor.Settings.Default.doTextureTransparency;
             this.doVertexColors = LR1TrackEditor.Settings.Default.doVertexColors;
             this.doDrawSKB = LR1TrackEditor.Settings.Default.doSkybox;
             this.graphics.PreparingDeviceSettings += graphics_PreparingDeviceSettings;
@@ -230,6 +232,7 @@ using LR1Tools.Scene.Assembly;
         {
             LRVector3 position;
             this.basicEffect.World = Matrix.Identity;
+            this.modelRenderer.TextureTransparencyEnabled = this.doTextureTransparency;
             this.modelRenderer.BeginFrame(this.cameraPosition);
             base.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
             Microsoft.Xna.Framework.Color color = LR1TrackEditor.Settings.Default.BackgroundXnaColor;
@@ -1767,8 +1770,7 @@ using LR1Tools.Scene.Assembly;
 
         private static void DisposeModelBuffers(LR1TrackEditor.Model model)
         {
-            model?.vertexbuffer?.Dispose();
-            model?.indexbuffer?.Dispose();
+            model?.DisposeBuffers();
         }
 
         public void RefreshProjectionSettings()

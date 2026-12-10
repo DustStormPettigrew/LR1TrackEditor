@@ -209,6 +209,7 @@ namespace LR1TrackEditor
         // ── View toggle state ────────────────────────────────────────────────────
         public bool IsSkyboxChecked { get; private set; } = true;
         public bool IsTexturesChecked { get; private set; } = true;
+        public bool IsTextureTransparencyChecked { get; private set; } = true;
         public bool IsVertexColorsChecked { get; private set; } = true;
         public bool IsPowerupsChecked { get; private set; } = true;
         public bool IsAIPathsChecked { get; private set; } = true;
@@ -230,6 +231,7 @@ namespace LR1TrackEditor
             {
                 IsSkyboxChecked = m_game.doDrawSKB;
                 IsTexturesChecked = m_game.doTextures;
+                IsTextureTransparencyChecked = m_game.doTextureTransparency;
                 IsVertexColorsChecked = m_game.doVertexColors;
                 IsPowerupsChecked = m_game.doDrawPWB;
                 IsAIPathsChecked = m_game.doDrawRRB;
@@ -247,6 +249,7 @@ namespace LR1TrackEditor
 
             MenuSkybox.IsChecked = IsSkyboxChecked;
             MenuTextures.IsChecked = IsTexturesChecked;
+            MenuTextureTransparency.IsChecked = IsTextureTransparencyChecked;
             MenuVertexColors.IsChecked = IsVertexColorsChecked;
             MenuPowerups.IsChecked = IsPowerupsChecked;
             MenuAIPaths.IsChecked = IsAIPathsChecked;
@@ -270,6 +273,7 @@ namespace LR1TrackEditor
                 try
                 {
                     GeneralTexturesCheckBox.IsChecked = IsTexturesChecked;
+                    GeneralTextureTransparencyCheckBox.IsChecked = IsTextureTransparencyChecked;
                     GeneralVertexColorsCheckBox.IsChecked = IsVertexColorsChecked;
                     GeneralSkyboxesCheckBox.IsChecked = IsSkyboxChecked;
                     int routeDisplayCount = (IsAIPathsChecked ? 1 : 0) + (IsGhostPathsChecked ? 1 : 0) +
@@ -1091,6 +1095,7 @@ namespace LR1TrackEditor
             if (m_game != null)
             {
                 m_game.doTextures = Settings.Default.doTextures;
+                m_game.doTextureTransparency = Settings.Default.doTextureTransparency;
                 m_game.doVertexColors = Settings.Default.doVertexColors;
                 m_game.doDrawSKB = Settings.Default.doSkybox;
                 m_game.RefreshProjectionSettings();
@@ -1362,6 +1367,12 @@ namespace LR1TrackEditor
 
             if (mi == MenuSkybox) { m_game.doDrawSKB = newValue; IsSkyboxChecked = newValue; }
             else if (mi == MenuTextures) { m_game.doTextures = newValue; IsTexturesChecked = newValue; }
+            else if (mi == MenuTextureTransparency)
+            {
+                m_game.doTextureTransparency = newValue;
+                IsTextureTransparencyChecked = newValue;
+                Settings.Default.doTextureTransparency = newValue;
+            }
             else if (mi == MenuVertexColors) { m_game.doVertexColors = newValue; IsVertexColorsChecked = newValue; }
             else if (mi == MenuPowerups) { m_game.doDrawPWB = newValue; IsPowerupsChecked = newValue; }
             else if (mi == MenuAIPaths)
@@ -1476,6 +1487,14 @@ namespace LR1TrackEditor
                 IsTexturesChecked = value;
                 Settings.Default.doTextures = value;
                 MenuTextures.IsChecked = value;
+            }
+            else if (sender == GeneralTextureTransparencyCheckBox)
+            {
+                bool value = GeneralTextureTransparencyCheckBox.IsChecked == true;
+                m_game.doTextureTransparency = value;
+                IsTextureTransparencyChecked = value;
+                Settings.Default.doTextureTransparency = value;
+                MenuTextureTransparency.IsChecked = value;
             }
             else if (sender == GeneralVertexColorsCheckBox)
             {

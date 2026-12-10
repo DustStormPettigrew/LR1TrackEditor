@@ -68,6 +68,7 @@
       <MenuItem Header="_View">
         <MenuItem x:Name="MenuSkybox" Header="_Skybox" Click="MenuViewToggle_Click"/>
         <MenuItem x:Name="MenuTextures" Header="_Textures" Click="MenuViewToggle_Click"/>
+        <MenuItem x:Name="MenuTextureTransparency" Header="Texture Transparency" Click="MenuViewToggle_Click"/>
         <MenuItem x:Name="MenuVertexColors" Header="_Vertex Colors" Click="MenuViewToggle_Click"/>
         <Separator/>
         <MenuItem x:Name="MenuPowerups" Header="_Powerup Bricks" Click="MenuViewToggle_Click"/>
@@ -156,6 +157,9 @@
             <StackPanel Spacing="6">
           <TextBlock Text="Display Groups" FontWeight="Bold"/>
           <CheckBox x:Name="GeneralTexturesCheckBox" Content="Textures"
+                    IsCheckedChanged="GeneralDisplayGroup_Changed"/>
+          <CheckBox x:Name="GeneralTextureTransparencyCheckBox" Content="Texture Transparency"
+                    ToolTip.Tip="Show texture, vertex, and material transparency. Turn off to inspect surfaces as opaque."
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>
           <CheckBox x:Name="GeneralVertexColorsCheckBox" Content="Vertex Colors"
                     IsCheckedChanged="GeneralDisplayGroup_Changed"/>

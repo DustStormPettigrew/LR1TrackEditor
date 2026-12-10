@@ -34,7 +34,7 @@ namespace LR1TrackEditor
                     basicEffect.Texture = material.texture;
                     basicEffect.Alpha = material.alpha / 255f;
                     basicEffect.DiffuseColor = Utils.vectorfromcolor(material.diffusecolor);
-                    this.modelRenderer.DrawBillboard(quad, this.basicEffect);
+                    this.modelRenderer.DrawBillboard(quad, this.basicEffect, material);
                 }
             }
             finally

@@ -73,25 +73,10 @@ using LR1Tools.Scene.Assembly;
             foreach (KeyValuePair<string, MDB_Material> current in new MDB(mdbpath).Materials)
             {
                 MDB_Material material = current.Value;
-                Material material2 = new Material
-                {
-                    name = current.Key
-                };
-                if (material.Alpha != null)
-                {
-                    material2.alpha = (byte)material.Alpha.Value;
-                }
-                if (material.AmbientColor is object)
-                {
-                    material2.ambientcolor = new Microsoft.Xna.Framework.Color(material.AmbientColor.R, material.AmbientColor.G, material.AmbientColor.B, material.AmbientColor.A);
-                }
-                if (material.DiffuseColor is object)
-                {
-                    material2.diffusecolor = new Microsoft.Xna.Framework.Color(material.DiffuseColor.R, material.DiffuseColor.G, material.DiffuseColor.B, material.DiffuseColor.A);
-                }
+                tdb.Textures.TryGetValue(material.TextureName ?? string.Empty, out TDB_Texture texture);
+                Material material2 = Material.FromNative(current.Key, material, texture);
                 if (!string.IsNullOrWhiteSpace(material.TextureName) && tdb.Textures.ContainsKey(material.TextureName))
                 {
-                    TDB_Texture texture = tdb.Textures[material.TextureName];
                     material2.textureName = material.TextureName;
                     material2.textureDirectory = directoryName;
                     if (texture.HasChromaKey)
@@ -130,9 +115,9 @@ using LR1Tools.Scene.Assembly;
                 if (logLoad) Utils.WriteLine("Loading Win BMP: " + path, ConsoleColor.DarkMagenta);
                 Texture2D texture;
                 using (var fs = File.OpenRead(path))
-                    texture = Texture2D.FromStream(gd, fs);
-                // The original code used Rotate180FlipX = vertical flip
-                material.semitransparent |= FlipTextureVertically(texture);
+                    texture = Texture2D.FromStream(gd, fs, null);
+                if (material.flipTextureVertically) FlipTextureVertically(texture);
+                material.semitransparent |= HasTextureAlpha(texture);
                 if (material.hasTransparentColor)
                 {
                     ApplyTransparency(texture, material.transparentColor);
@@ -143,15 +128,7 @@ using LR1Tools.Scene.Assembly;
 
             if (logLoad) Utils.WriteLine("Loading LR BMP: " + path, ConsoleColor.DarkMagenta);
             int w = bmp.Width, h = bmp.Height;
-            var pixels = new Microsoft.Xna.Framework.Color[w * h];
-            for (int x = 0; x < w; x++)
-            {
-                for (int y = 0; y < h; y++)
-                {
-                    BitmapColor pixel = bmp.GetPixel(x, y);
-                    pixels[(h - y - 1) * w + x] = new Microsoft.Xna.Framework.Color(pixel.r, pixel.g, pixel.b);
-                }
-            }
+            var pixels = CreateBitmapPixels(bmp, material.flipTextureVertically);
             if (material.hasTransparentColor)
             {
                 ApplyTransparencyToPixels(pixels, material.transparentColor);
@@ -162,7 +139,26 @@ using LR1Tools.Scene.Assembly;
             return tex;
         }
 
-        private static bool FlipTextureVertically(Texture2D texture)
+        public static Microsoft.Xna.Framework.Color[] CreateBitmapPixels(BMP bmp, bool flipVertical)
+        {
+            var pixels = new Microsoft.Xna.Framework.Color[bmp.Width * bmp.Height];
+            for (int y = 0; y < bmp.Height; y++)
+            for (int x = 0; x < bmp.Width; x++)
+            {
+                BitmapColor pixel = bmp.GetPixel(x, y);
+                pixels[(flipVertical ? bmp.Height - y - 1 : y) * bmp.Width + x] = new Microsoft.Xna.Framework.Color(pixel.r, pixel.g, pixel.b);
+            }
+            return pixels;
+        }
+
+        private static bool HasTextureAlpha(Texture2D texture)
+        {
+            var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
+            texture.GetData(pixels);
+            return pixels.Any(pixel => pixel.A < 255);
+        }
+
+        private static void FlipTextureVertically(Texture2D texture)
         {
             var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
             texture.GetData(pixels);
@@ -179,7 +175,6 @@ using LR1Tools.Scene.Assembly;
                 }
             }
             texture.SetData(pixels);
-            return pixels.Any(pixel => pixel.A < 255);
         }
 
         private static void FlipTextureHorizontally(Texture2D texture)
@@ -213,7 +208,7 @@ using LR1Tools.Scene.Assembly;
             for (int i = 0; i < pixels.Length; i++)
             {
                 if (pixels[i].R == key.R && pixels[i].G == key.G && pixels[i].B == key.B)
-                    pixels[i] = Microsoft.Xna.Framework.Color.Transparent;
+                    pixels[i] = new Microsoft.Xna.Framework.Color(pixels[i].R, pixels[i].G, pixels[i].B, (byte)0);
             }
         }
 
@@ -1019,8 +1014,7 @@ using LR1Tools.Scene.Assembly;
         {
             foreach (LR1TrackEditor.Model model in game.models.Values)
             {
-                model?.vertexbuffer?.Dispose();
-                model?.indexbuffer?.Dispose();
+                model?.DisposeBuffers();
             }
         }
 

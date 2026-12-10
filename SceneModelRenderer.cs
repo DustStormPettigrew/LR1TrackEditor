@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LR1TrackEditor.Scene;
+using LibLR1;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -14,6 +15,13 @@ namespace LR1TrackEditor
         private readonly VertexPTC[] spriteVertices = new VertexPTC[6];
         private Vector3 cameraPosition;
         private bool collecting;
+        private readonly Dictionary<(Blend Source, Blend Destination), BlendState> blendStates = new();
+        private readonly BlendState opaqueTextures = new()
+        {
+            ColorSourceBlend = Blend.One, ColorDestinationBlend = Blend.Zero,
+            AlphaSourceBlend = Blend.Zero, AlphaDestinationBlend = Blend.One
+        };
+        public bool TextureTransparencyEnabled { get; set; } = true;
 
         public SceneModelRenderer(GraphicsDevice device)
         {
@@ -34,8 +42,9 @@ namespace LR1TrackEditor
 
         public void Draw(Model model, ModelPart part, BasicEffect effect, Material material)
         {
-            var command = new DrawPart(model, part, effect);
-            if (this.collecting && (effect.Alpha < 1f || (effect.TextureEnabled && material?.semitransparent == true)))
+            var command = CreateCommand(model, part, effect, material);
+            if (this.collecting && this.TextureTransparencyEnabled && (effect.Alpha < 1f
+                || material?.sourceBlend != null || (effect.TextureEnabled && material?.semitransparent == true)))
             {
                 Vector3 center = model.GetPartCenter(part, effect.World);
                 command.Distance = Vector3.DistanceSquared(this.cameraPosition, center);
@@ -70,25 +79,77 @@ namespace LR1TrackEditor
             }
         }
 
-        public void DrawBillboard(TrackBillboardQuad quad, BasicEffect effect)
+        public void DrawBillboard(TrackBillboardQuad quad, BasicEffect effect, Material material = null)
         {
             var center = (quad.TopLeft + quad.BottomRight) * 0.5f;
-            var command = new DrawPart(null, null, effect)
-            {
-                Quad = quad,
-                Distance = Vector3.DistanceSquared(this.cameraPosition, new Vector3(center.X, center.Y, center.Z)),
-                Order = this.transparent.Count
-            };
+            var command = CreateCommand(null, null, effect, material);
+            command.Quad = quad;
+            command.Distance = Vector3.DistanceSquared(this.cameraPosition, new Vector3(center.X, center.Y, center.Z));
+            command.Order = this.transparent.Count;
             if (this.collecting) this.transparent.Add(command);
             else DrawNow(command);
         }
 
         private void DrawNow(DrawPart command)
         {
+            BlendState blend = this.device.BlendState;
+            try
+            {
+                this.device.BlendState = command.Blend;
+                DrawNowCore(command);
+            }
+            finally { this.device.BlendState = blend; }
+        }
+
+        private DrawPart CreateCommand(Model model, ModelPart part, BasicEffect effect, Material material)
+        {
+            return new DrawPart(model, part, effect, this.TextureTransparencyEnabled, material?.vertexAlphaEnabled ?? true)
+            {
+                Blend = ResolveBlend(material),
+                AlphaFunction = this.TextureTransparencyEnabled ? CompareFunction.Greater : CompareFunction.Always
+            };
+        }
+
+        private BlendState ResolveBlend(Material material)
+        {
+            if (!this.TextureTransparencyEnabled) return this.opaqueTextures;
+            Blend source = ToBlend(material?.sourceBlend ?? MDB_BlendFactor.SourceAlpha);
+            Blend destination = ToBlend(material?.destinationBlend ?? MDB_BlendFactor.InverseSourceAlpha);
+            if (!this.blendStates.TryGetValue((source, destination), out BlendState blend))
+            {
+                blend = new BlendState
+                {
+                    ColorSourceBlend = source, ColorDestinationBlend = destination,
+                    AlphaSourceBlend = Blend.One, AlphaDestinationBlend = Blend.InverseSourceAlpha
+                };
+                this.blendStates.Add((source, destination), blend);
+            }
+            return blend;
+        }
+
+        private static Blend ToBlend(MDB_BlendFactor factor) => factor switch
+        {
+            MDB_BlendFactor.Zero => Blend.Zero,
+            MDB_BlendFactor.One => Blend.One,
+            MDB_BlendFactor.SourceColor => Blend.SourceColor,
+            MDB_BlendFactor.DestinationColor => Blend.DestinationColor,
+            MDB_BlendFactor.InverseSourceColor => Blend.InverseSourceColor,
+            MDB_BlendFactor.InverseDestinationColor => Blend.InverseDestinationColor,
+            MDB_BlendFactor.SourceAlpha => Blend.SourceAlpha,
+            MDB_BlendFactor.DestinationAlpha => Blend.DestinationAlpha,
+            MDB_BlendFactor.InverseSourceAlpha => Blend.InverseSourceAlpha,
+            MDB_BlendFactor.InverseDestinationAlpha => Blend.InverseDestinationAlpha,
+            MDB_BlendFactor.SourceAlphaSaturate => Blend.SourceAlphaSaturation,
+            _ => throw new ArgumentOutOfRangeException(nameof(factor))
+        };
+
+        private void DrawNowCore(DrawPart command)
+        {
             if (command.Model != null)
             {
                 this.device.Indices = command.Model.indexbuffer;
-                this.device.SetVertexBuffer(command.Model.vertexbuffer);
+                this.device.SetVertexBuffer(command.UseAlphaVertexBuffer ? command.Model.GetVertexColorVariant(true)
+                    : command.UseOpaqueVertexBuffer ? command.Model.GetVertexColorVariant(false) : command.Model.vertexbuffer);
             }
             // BasicEffect blends alpha-zero texels but still writes their depth.
             // AlphaTestEffect discards those pixels before either buffer is updated.
@@ -103,6 +164,7 @@ namespace LR1TrackEditor
                 this.cutoutEffect.VertexColorEnabled = command.VertexColors;
                 this.cutoutEffect.DiffuseColor = command.Diffuse;
                 this.cutoutEffect.Alpha = command.Alpha;
+                this.cutoutEffect.AlphaFunction = command.AlphaFunction;
                 this.cutoutEffect.FogEnabled = command.Effect.FogEnabled;
                 this.cutoutEffect.FogStart = command.Effect.FogStart;
                 this.cutoutEffect.FogEnd = command.Effect.FogEnd;
@@ -172,7 +234,12 @@ namespace LR1TrackEditor
         private static VertexPTC SpriteVertex(System.Numerics.Vector3 value, float u, float v) =>
             new(new Vector3(value.X, value.Y, value.Z), new Vector2(u, v), Color.White);
 
-        public void Dispose() => this.cutoutEffect.Dispose();
+        public void Dispose()
+        {
+            this.cutoutEffect.Dispose();
+            this.opaqueTextures.Dispose();
+            foreach (BlendState state in this.blendStates.Values) state.Dispose();
+        }
 
         private struct DrawPart
         {
@@ -182,19 +249,31 @@ namespace LR1TrackEditor
             public readonly Matrix World, View, Projection;
             public readonly Texture2D Texture;
             public readonly bool TextureEnabled, VertexColors;
+            public readonly bool UseAlphaVertexBuffer;
+            public readonly bool UseOpaqueVertexBuffer;
             public readonly Vector3 Diffuse;
             public readonly float Alpha;
             public float Distance;
             public int Order;
             public TrackBillboardQuad Quad;
+            public BlendState Blend;
+            public CompareFunction AlphaFunction;
 
-            public DrawPart(Model model, ModelPart part, BasicEffect effect)
+            public DrawPart(Model model, ModelPart part, BasicEffect effect, bool transparencyEnabled, bool vertexAlphaEnabled)
             {
                 this.Model = model; this.Part = part; this.Effect = effect;
                 this.World = effect.World; this.View = effect.View; this.Projection = effect.Projection;
                 this.Texture = effect.Texture; this.TextureEnabled = effect.TextureEnabled;
-                this.VertexColors = effect.VertexColorEnabled; this.Diffuse = effect.DiffuseColor; this.Alpha = effect.Alpha;
+                this.UseAlphaVertexBuffer = transparencyEnabled && vertexAlphaEnabled && !effect.VertexColorEnabled && model?.hasVertexAlpha == true;
+                this.UseOpaqueVertexBuffer = transparencyEnabled && !vertexAlphaEnabled && effect.VertexColorEnabled && model?.hasVertexAlpha == true;
+                this.VertexColors = effect.VertexColorEnabled || this.UseAlphaVertexBuffer;
+                this.Alpha = transparencyEnabled ? effect.Alpha : 1f;
+                // MonoGame's unlit effects premultiply their constant material
+                // color by Alpha. Native blend factors consume straight RGB;
+                // compensate once, retaining vertex/texture alpha independently.
+                this.Diffuse = this.Alpha > 0 ? effect.DiffuseColor / this.Alpha : effect.DiffuseColor;
                 this.Distance = 0; this.Order = 0; this.Quad = default;
+                this.Blend = null; this.AlphaFunction = CompareFunction.Greater;
             }
         }
     }

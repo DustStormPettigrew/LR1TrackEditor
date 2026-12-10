@@ -20,6 +20,7 @@ namespace LR1TrackEditor
         public static Settings Default => defaultInstance;
 
         public bool doTextures { get; set; } = true;
+        public bool doTextureTransparency { get; set; } = true;
         public float FoV { get; set; } = 60;
         public float RenderDistance { get; set; } = 1000;
         public float FlySpeed { get; set; } = 2;
@@ -86,6 +87,7 @@ namespace LR1TrackEditor
             XDocument document = new XDocument(
                 new XElement("settings",
                     Value("doTextures", doTextures),
+                    Value("doTextureTransparency", doTextureTransparency),
                     Value("FoV", FoV),
                     Value("RenderDistance", RenderDistance),
                     Value("FlySpeed", FlySpeed),
@@ -119,6 +121,7 @@ namespace LR1TrackEditor
                     return settings;
 
                 settings.doTextures = Read(root, "doTextures", settings.doTextures);
+                settings.doTextureTransparency = Read(root, "doTextureTransparency", settings.doTextureTransparency);
                 settings.FoV = Read(root, "FoV", settings.FoV);
                 settings.RenderDistance = Read(root, "RenderDistance", settings.RenderDistance);
                 settings.FlySpeed = Read(root, "FlySpeed", settings.FlySpeed);

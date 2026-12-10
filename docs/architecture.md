@@ -95,6 +95,7 @@ checks C0R3's WELDER/WELDER2 sequence, quad geometry, visibility and all course
 sprite material references. LibLR1's tester accepts `--billboard-format <GAMEDATA>`
 to check binding serialization, including explicit zero/zero versus absence.
 
+The material/texture interpretation review is recorded in [rendering-audit.md](rendering-audit.md).
 Textured mesh draws use an alpha-test effect so fully clear texels never write
 depth. `SceneModelRenderer` collects color-keyed/alpha-bearing textures and material
 opacity draws for a common back-to-front pass with sprites, after opaque geometry;

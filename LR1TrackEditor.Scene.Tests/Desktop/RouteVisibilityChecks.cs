@@ -78,11 +78,11 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
             // Supply just the named controls used by the display handlers, without starting a window.
             var window = (EditorWindow)RuntimeHelpers.GetUninitializedObject(typeof(EditorWindow));
             SetField(window, "m_game", game);
-            foreach (string name in new[] { "MenuSkybox", "MenuTextures", "MenuVertexColors", "MenuPowerups",
+            foreach (string name in new[] { "MenuSkybox", "MenuTextures", "MenuTextureTransparency", "MenuVertexColors", "MenuPowerups",
                 "MenuAIPaths", "MenuStaticObjects", "MenuAnimatedObjects", "MenuCollision", "MenuStartPositions",
                 "MenuCheckpoints", "MenuHazards", "MenuEmitters" })
                 SetField(window, name, new MenuItem());
-            foreach (string name in new[] { "SkyboxCollisionCheckbox", "GeneralTexturesCheckBox", "GeneralVertexColorsCheckBox",
+            foreach (string name in new[] { "SkyboxCollisionCheckbox", "GeneralTexturesCheckBox", "GeneralTextureTransparencyCheckBox", "GeneralVertexColorsCheckBox",
                 "GeneralSkyboxesCheckBox", "GeneralAIPathsCheckBox", "GeneralRacerRouteObjectsCheckBox", "GeneralEmittersCheckBox",
                 "CollisionVolumesCheckBox", "CheckpointVolumesCheckBox", "TriggerVolumesCheckBox", "GeneralBoundingVolumesCheckBox",
                 "GeneralTriggerVolumesCheckBox", "TriggerEnvironmentCheckBox", "TriggerMainCheckBox",
@@ -149,6 +149,21 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
             objects.IsChecked = false;
             Check(group.IsChecked == null && !game.doDrawSPB && !game.doDrawCPB && game.doDrawGHB,
                 "route objects group updates shared layers without hiding ghost paths");
+
+            CheckBox transparency = GetField<CheckBox>(window, "GeneralTextureTransparencyCheckBox");
+            transparency.IsCheckedChanged += (sender, e) => Invoke(window, "GeneralDisplayGroup_Changed", sender, e);
+            game.doTextureTransparency = true;
+            game.doVertexColors = false;
+            Invoke(window, "UpdateViewMenuChecks");
+            Check(transparency.IsChecked == true && GetField<MenuItem>(window, "MenuTextureTransparency").IsChecked == true,
+                "transparency display is synchronized independently of vertex tinting");
+            transparency.IsChecked = false;
+            Check(!game.doTextureTransparency && !game.doVertexColors
+                && GetField<MenuItem>(window, "MenuTextureTransparency").IsChecked == false,
+                "general transparency toggle updates rendering and menu without enabling vertex tinting");
+            Invoke(window, "MenuViewToggle_Click", GetField<MenuItem>(window, "MenuTextureTransparency"), new RoutedEventArgs());
+            Check(game.doTextureTransparency && transparency.IsChecked == true && !game.doVertexColors,
+                "view menu restores transparency and synchronizes the general checkbox");
         }
 
         private static void SetField(EditorWindow window, string name, object value) =>

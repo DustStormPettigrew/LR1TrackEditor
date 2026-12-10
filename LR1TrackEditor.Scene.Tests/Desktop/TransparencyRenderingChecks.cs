@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using LibLR1;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -38,8 +39,9 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                 mask.SetData(new[] { Color.Transparent, Color.Lime });
                 using var red = Solid(device, Color.Red);
                 using var blue = Solid(device, Color.Blue);
-                using var halfRed = Solid(device, new Color(128, 0, 0, 128));
-                using var halfGreen = Solid(device, new Color(0, 128, 0, 128));
+                // Runtime texture loading preserves straight RGB, independently of alpha.
+                using var halfRed = Solid(device, new Color(255, 0, 0, 128));
+                using var halfGreen = Solid(device, new Color(0, 255, 0, 128));
                 try
                 {
                     // Deliberately draw the foreground first to reproduce the old hole.
@@ -72,6 +74,82 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                         "translucent parts blend back to front over the actual background");
                     Save(target, artifactDirectory, "translucent.png");
 
+                    var nativeRay = Material.FromNative("ktltbm", new MDB(@"D:\Games\LEGO Racers\GAMEDATA\RACEC2R0\COMBINED.MDB").Materials["ktltbm"]);
+                    Model faded = CreateQuad(device);
+                    faded.DisposeBuffers();
+                    for (int i = 0; i < faded.verticesC.Length; i++) faded.verticesC[i].Color = new Color(160, 120, 80, 128);
+                    faded.CreateBuffers(device);
+                    try
+                    {
+                        Begin(device, target, renderer);
+                        effect.VertexColorEnabled = false;
+                        Submit(renderer, faded, effect, red, -0.2f, true, nativeRay);
+                        Submit(renderer, model, effect, blue, -0.8f, false);
+                        Finish(device, renderer);
+                        target.GetData(pixels);
+                        result = pixels[8 * 32 + 16];
+                        Check(Math.Abs(result.R - 128) <= 2 && Math.Abs(result.B - 127) <= 2,
+                            "native light-ray vertex opacity survives disabling vertex color tinting");
+
+                        Begin(device, target, renderer);
+                        Submit(renderer, faded, effect, red, -0.2f, false, Material.FromNative("opaque", new MDB_Material()));
+                        Submit(renderer, model, effect, blue, -0.8f, false);
+                        Finish(device, renderer);
+                        target.GetData(pixels);
+                        Check(pixels[8 * 32 + 16] == Color.Red, "opaque native materials ignore unused vertex alpha");
+
+                        Begin(device, target, renderer);
+                        effect.VertexColorEnabled = true;
+                        Submit(renderer, faded, effect, red, -0.2f, false, Material.FromNative("opaque", new MDB_Material()));
+                        Submit(renderer, model, effect, blue, -0.8f, false);
+                        Finish(device, renderer);
+                        target.GetData(pixels);
+                        Check(Math.Abs(pixels[8 * 32 + 16].R - 160) <= 1 && pixels[8 * 32 + 16].B == 0,
+                            "opaque native materials preserve RGB tint while ignoring unused vertex alpha");
+                        effect.VertexColorEnabled = false;
+
+                        Begin(device, target, renderer);
+                        Submit(renderer, faded, effect, red, -0.2f, true, Material.FromNative("opacity", new MDB_Material { Alpha = 128 }));
+                        Submit(renderer, model, effect, blue, -0.8f, false);
+                        Finish(device, renderer);
+                        target.GetData(pixels);
+                        Check(Math.Abs(pixels[8 * 32 + 16].R - 128) <= 2, "native constant alpha replaces vertex opacity");
+
+                        Begin(device, target, renderer);
+                        renderer.TextureTransparencyEnabled = false;
+                        Submit(renderer, faded, effect, halfRed, -0.2f, true, nativeRay);
+                        Submit(renderer, model, effect, blue, -0.8f, false);
+                        Finish(device, renderer);
+                        target.GetData(pixels);
+                        Check(pixels[8 * 32 + 16] == Color.Red, "transparency toggle disables both vertex and texture opacity");
+                    }
+                    finally
+                    {
+                        faded.DisposeBuffers();
+                        renderer.TextureTransparencyEnabled = true;
+                        effect.VertexColorEnabled = true;
+                    }
+
+                    Begin(device, target, renderer);
+                    Submit(renderer, model, effect, red, -0.2f, true, new Material { alpha = 128 });
+                    Submit(renderer, model, effect, blue, -0.8f, false);
+                    Finish(device, renderer);
+                    target.GetData(pixels);
+                    result = pixels[8 * 32 + 16];
+                    Check(Math.Abs(result.R - 128) <= 2 && Math.Abs(result.B - 127) <= 2,
+                        "constant material opacity is applied once without darkening straight RGB twice");
+
+                    Begin(device, target, renderer);
+                    Submit(renderer, model, effect, halfRed, -0.2f, true,
+                        new Material { sourceBlend = MDB_BlendFactor.SourceAlpha, destinationBlend = MDB_BlendFactor.One });
+                    Submit(renderer, model, effect, blue, -0.8f, false);
+                    Finish(device, renderer);
+                    target.GetData(pixels);
+                    result = pixels[8 * 32 + 16];
+                    Check(Math.Abs(result.R - 128) <= 2 && result.B == 255, "native additive blend retains the background contribution");
+
+                    CheckNativeSkullTexture(device, artifactDirectory);
+
                     Begin(device, target, renderer);
                     Submit(renderer, model, effect, mask, -0.2f, true);
                     effect.World = Matrix.Identity;
@@ -89,8 +167,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
 
                     // Normal-bearing GDBs have no vertex color element.
                     Model normalModel = CreateQuad(device);
-                    normalModel.vertexbuffer.Dispose();
-                    normalModel.indexbuffer.Dispose();
+                    normalModel.DisposeBuffers();
                     normalModel.normals = true;
                     normalModel.verticesN = Array.ConvertAll(normalModel.verticesC,
                         vertex => new VertexPTN(vertex.Position, vertex.TextureCoordinates, Vector3.UnitZ));
@@ -108,7 +185,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                     }
                     finally
                     {
-                        normalModel.vertexbuffer.Dispose(); normalModel.indexbuffer.Dispose();
+                        normalModel.DisposeBuffers();
                         effect.VertexColorEnabled = true;
                     }
 
@@ -121,8 +198,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                 }
                 finally
                 {
-                    model.vertexbuffer.Dispose();
-                    model.indexbuffer.Dispose();
+                    model.DisposeBuffers();
                 }
                 Console.WriteLine("PASS offscreen transparency rendering checks");
             }
@@ -144,11 +220,43 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
             renderer.BeginFrame(Vector3.Zero);
         }
 
-        private static void Submit(SceneModelRenderer renderer, Model model, BasicEffect effect, Texture2D texture, float z, bool transparent)
+        private static void Submit(SceneModelRenderer renderer, Model model, BasicEffect effect, Texture2D texture, float z, bool transparent, Material material = null)
         {
             effect.World = Matrix.CreateTranslation(0, 0, z);
             effect.Texture = texture;
-            renderer.Draw(model, model.parts[0], effect, new Material { texture = texture, semitransparent = transparent });
+            effect.Alpha = (material?.alpha ?? 255) / 255f;
+            renderer.Draw(model, model.parts[0], effect, material ?? new Material { texture = texture, semitransparent = transparent });
+        }
+
+        private static void CheckNativeSkullTexture(GraphicsDevice device, string artifacts)
+        {
+            const string course = @"D:\Games\LEGO Racers\GAMEDATA\RACEC2R0";
+            var materials = Loader.loadmaterials(Path.Combine(course, "COMBINED.MDB"), device);
+            try
+            {
+                Material skull = materials["skulldh"];
+                var expected = Loader.CreateBitmapPixels(new BMP(Path.Combine(course, "SKULLHD.BMP")), false);
+                var actual = new Color[expected.Length];
+                skull.texture.GetData(actual);
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    Color pixel = expected[i];
+                    byte alpha = pixel.R == skull.transparentColor.R && pixel.G == skull.transparentColor.G && pixel.B == skull.transparentColor.B ? (byte)0 : (byte)255;
+                    if (actual[i] != new Color(pixel.R, pixel.G, pixel.B, alpha))
+                        throw new InvalidOperationException("Skull texture rows or chroma key changed at pixel " + i);
+                }
+                Check(true, "native skull GPU texture honors the unflipped TDB orientation and color key");
+                if (!string.IsNullOrEmpty(artifacts))
+                {
+                    Directory.CreateDirectory(artifacts);
+                    using var file = File.Create(Path.Combine(artifacts, "skull-native-orientation.png"));
+                    skull.texture.SaveAsPng(file, skull.texture.Width, skull.texture.Height);
+                }
+            }
+            finally
+            {
+                foreach (Material material in materials.Values) material.texture?.Dispose();
+            }
         }
 
         private static void Finish(GraphicsDevice device, SceneModelRenderer renderer)

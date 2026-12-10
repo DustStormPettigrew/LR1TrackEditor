@@ -52,6 +52,16 @@ namespace LR1TrackEditor.Scene.Tests
             assert(welding.TryCreateQuad(eye, Vector3.UnitY, Vector3.UnitZ, out TrackBillboardQuad rotated)
                 && Vector3.Dot(Vector3.Normalize(rotated.TopRight - rotated.TopLeft), Vector3.UnitY) > 0.999f,
                 "locked sprite turns with the camera");
+            var free = new TrackRenderBillboard { Width = 2, Height = 4 };
+            assert(free.TryCreateQuad(new Vector3(0, -10, 0), Vector3.UnitX, Vector3.UnitZ, out TrackBillboardQuad freeQuad)
+                && freeQuad.TopLeft == new Vector3(1, 0, -2) && freeQuad.BottomRight == new Vector3(-1, 0, 2),
+                "free sprite UV corners follow matched negative-camera-up basis");
+            var scaledAxis = new TrackRenderBillboard { Width = 2, Height = 4, PivotAxis = Vector3.UnitZ * 2 };
+            assert(scaledAxis.TryCreateQuad(new Vector3(0, -10, 0), Vector3.UnitX, Vector3.UnitZ, out TrackBillboardQuad scaledQuad)
+                && scaledQuad.TopLeft == new Vector3(-2, 0, 4), "locked sprite retains native pivot-axis scale");
+            var mirrored = new TrackRenderBillboard { Width = -2, Height = 4, PivotAxis = Vector3.UnitZ };
+            assert(mirrored.TryCreateQuad(new Vector3(0, -10, 0), Vector3.UnitX, Vector3.UnitZ, out TrackBillboardQuad mirroredQuad)
+                && mirroredQuad.TopLeft == new Vector3(1, 0, 2), "signed native sprite dimensions preserve UV mirroring");
             assert(!welding.TryCreateQuad(welding.Position + Vector3.UnitX * 501, Vector3.UnitX, Vector3.UnitZ, out _)
                 && !welding.TryCreateQuad(welding.Position, Vector3.UnitX, Vector3.UnitZ, out _),
                 "native distance limit and coincident camera hide the sprite safely");

@@ -16,11 +16,15 @@
         public VertexPTN[] verticesN;
         public float scale = 1f;
         public VertexBuffer vertexbuffer;
+        public VertexBuffer alphaVertexBuffer;
+        public VertexBuffer opaqueVertexBuffer;
+        public bool hasVertexAlpha;
         public IndexBuffer indexbuffer;
         public BoundingBox boundingbox;
 
         public void CreateBuffers(GraphicsDevice gd)
         {
+            this.hasVertexAlpha = false;
             this.indexbuffer = new IndexBuffer(gd, IndexElementSize.SixteenBits, this.indices.Length, BufferUsage.None);
             this.indexbuffer.SetData<ushort>(this.indices);
             this.vertexbuffer = new VertexBuffer(gd, this.getVertexDeclaration(), this.numvertices, BufferUsage.None);
@@ -31,7 +35,31 @@
             else
             {
                 this.vertexbuffer.SetData<VertexPTC>(this.verticesC);
+                this.hasVertexAlpha = Array.Exists(this.verticesC, vertex => vertex.Color.A < 255);
             }
+        }
+
+        public VertexBuffer GetVertexColorVariant(bool alphaOnly)
+        {
+            VertexBuffer buffer = alphaOnly ? this.alphaVertexBuffer : this.opaqueVertexBuffer;
+            if (buffer != null) return buffer;
+            var vertices = Array.ConvertAll(this.verticesC, vertex => new VertexPTC(vertex.Position, vertex.TextureCoordinates,
+                alphaOnly ? new Color(255, 255, 255, (int)vertex.Color.A)
+                    : new Color(vertex.Color.R, vertex.Color.G, vertex.Color.B, (byte)255)));
+            buffer = new VertexBuffer(this.vertexbuffer.GraphicsDevice, getVertexDeclaration(), this.numvertices, BufferUsage.None);
+            buffer.SetData(vertices);
+            if (alphaOnly) this.alphaVertexBuffer = buffer;
+            else this.opaqueVertexBuffer = buffer;
+            return buffer;
+        }
+
+        public void DisposeBuffers()
+        {
+            this.vertexbuffer?.Dispose();
+            this.alphaVertexBuffer?.Dispose();
+            this.opaqueVertexBuffer?.Dispose();
+            this.indexbuffer?.Dispose();
+            this.vertexbuffer = null; this.alphaVertexBuffer = null; this.opaqueVertexBuffer = null; this.indexbuffer = null;
         }
 
         public void Draw(GameView game, BasicEffect basicEffect)
