@@ -1358,7 +1358,7 @@ using LR1Tools.Scene.Assembly;
                 game.sceneRenderData = TrackRenderData.FromScene(game.sceneDocument.Scene);
                 game.cameraPaths = game.sceneDocument.Scene.Paths
                     .Where(path => path.Metadata.TryGetValue("Kind", out string kind) && kind == "FlyInCamera")
-                    .Select(path => new CameraPathEntry(path.Name, path.Nodes.Select(node => node.Position)) { Visible = !Settings.IsFirstLaunch }).ToArray();
+                    .Select(path => new CameraPathEntry(path.Name, path.Nodes.Select(node => node.Position)) { Visible = Settings.Default.doDrawCameraPath }).ToArray();
                 rab = game.sceneDocument.Header;
                 Utils.WriteLine(
                     "Headless scene: " + game.sceneRenderData.Meshes.Count + " meshes, " +
@@ -1452,10 +1452,6 @@ using LR1Tools.Scene.Assembly;
                 }
 
                 Utils.WriteLine("Loaded Bounding Volumes: " + game.collisionModels.Count.ToString(CultureInfo.InvariantCulture), ConsoleColor.DarkYellow);
-                if (game.collisionModels.Count > 0 && !Settings.IsFirstLaunch)
-                {
-                    game.form.CollisionGeometryVisible = true;
-                }
             }
             // Load skybox
             if (track.SkyBoxFile != null)
@@ -1493,7 +1489,7 @@ using LR1Tools.Scene.Assembly;
                         game.pwb = loadPWB(game, pwbPath);
                         if (game.pwb != null)
                         {
-                            game.form.PWBToolStripItemChecked = true;
+                            game.form.PWBToolStripItemChecked = game.doDrawPWB;
                             game.form.refreshPWB(false);
                         }
                     }

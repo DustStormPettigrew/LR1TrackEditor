@@ -194,10 +194,7 @@ using LR1Tools.Scene.Assembly;
             base.IsMouseVisible = true;
             this.graphics = new GraphicsDeviceManager(this);
             base.Content.RootDirectory = "Content";
-            this.doTextures = LR1TrackEditor.Settings.Default.doTextures;
-            this.doTextureTransparency = LR1TrackEditor.Settings.Default.doTextureTransparency;
-            this.doVertexColors = LR1TrackEditor.Settings.Default.doVertexColors;
-            this.doDrawSKB = LR1TrackEditor.Settings.Default.doSkybox;
+            this.ApplyDisplaySettings(LR1TrackEditor.Settings.Default);
             this.graphics.PreparingDeviceSettings += graphics_PreparingDeviceSettings;
             HideDefaultGameWindow();
         }

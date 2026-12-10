@@ -16,6 +16,8 @@ Windows builds use MonoGame WindowsDX. macOS and Linux builds use MonoGame Deskt
 
 **General → Texture Transparency** (also in **View**) controls texture, material and vertex opacity. It defaults to on and is saved with your settings. Vertex Colors controls tinting separately, so light rays can remain translucent with vertex tinting off. Turning transparency off shows surfaces as opaque for inspection.
 
+All General display choices are saved as you change them and restored on the next launch. Groups retain the individual layer choices behind a mixed checkbox state. Camera Path visibility is restored when a course with a fly-in camera is loaded; loading another course preserves your powerup and volume visibility choices.
+
 The title and status bars show the loaded course's RAB filename. Choose **File → Save 3D View Screenshot** or press **F12** to save the current 3D view as a PNG in your Pictures folder. Screenshot filenames include the course and timestamp; the status bar and log show the saved file location. Hover over the screenshot status message for the full path.
 
 Choose **File → Copy 3D View to Clipboard** or press **Ctrl+F12** to copy the view as an image for pasting with **Ctrl+V**. Copying does not create a file in Pictures. Both shortcuts work from editor controls and the native 3D view while the editor is focused.

@@ -363,11 +363,13 @@ namespace LR1TrackEditor
         public void doTexturesChanged(bool value)
         {
             IsTexturesChecked = value;
+            SaveDisplaySettings();
         }
 
         public void doVertexColorsChanged(bool value)
         {
             IsVertexColorsChecked = value;
+            SaveDisplaySettings();
         }
 
         public void ClearEdits(string format = null)
@@ -615,6 +617,7 @@ namespace LR1TrackEditor
                 CameraPathListBox.ItemsSource = m_game.cameraPaths;
                 // A RAB names one fly-in camera. Both tabs share its observable visibility state.
                 CameraPathEntry cameraPath = m_game.cameraPaths.FirstOrDefault();
+                TrackCameraPathVisibility(cameraPath);
                 GeneralCameraPathCheckBox.DataContext = cameraPath;
                 GeneralCameraPathCheckBox.IsEnabled = cameraPath != null;
                 CameraPathStatusLabel.Text = m_game.sceneDocument?.Assets
@@ -1391,6 +1394,7 @@ namespace LR1TrackEditor
             else if (mi == MenuHazards) { m_game.doDrawHZB = newValue; IsHazardsChecked = newValue; }
             else if (mi == MenuEmitters) { m_game.doDrawEMB = newValue; IsEmittersChecked = newValue; }
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private async void MenuOptions_Click(object sender, RoutedEventArgs e)
@@ -1471,6 +1475,7 @@ namespace LR1TrackEditor
             IsCollisionChecked = val;
             MenuCollision.IsChecked = val;
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private void GeneralDisplayGroup_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -1552,6 +1557,7 @@ namespace LR1TrackEditor
             else if (sender == GeneralBoundingVolumesCheckBox)
             {
                 ToggleBoundingVolumes();
+                return;
             }
             else if (sender == GeneralTriggerVolumesCheckBox)
             {
@@ -1568,6 +1574,7 @@ namespace LR1TrackEditor
             }
 
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private void GeneralDisplayOption_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -1635,6 +1642,7 @@ namespace LR1TrackEditor
                 SetBoundingVolumeVisibility(true, true, true);
             }
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private void VolumeDisplay_Changed(object sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -1646,6 +1654,7 @@ namespace LR1TrackEditor
                 TriggerVolumesCheckBox.IsChecked == true);
             m_hiddenBoundingVolumeSelection = null;
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private async void SkyboxApply_Click(object sender, RoutedEventArgs e)
@@ -2085,6 +2094,7 @@ namespace LR1TrackEditor
             else if (sender == TriggerMainCheckBox) m_game.doDrawMainTRB = TriggerMainCheckBox.IsChecked == true;
 			else if (sender == TargetPointsCheckBox) m_game.doDrawTargetPoints = TargetPointsCheckBox.IsChecked == true;
             SyncDisplayGroupChecks();
+            SaveDisplaySettings();
         }
 
         private List<TriggerEntry> BuildTriggerEntries()
@@ -2268,6 +2278,7 @@ namespace LR1TrackEditor
                     return;
                 }
 
+                m_game?.CaptureDisplaySettings(Settings.Default);
                 Settings.Default.SetWindowSize((int)Width, (int)Height);
                 Settings.Default.Save();
                 ClearEdits();
@@ -2277,6 +2288,7 @@ namespace LR1TrackEditor
             }
             else
             {
+                m_game?.CaptureDisplaySettings(Settings.Default);
                 Settings.Default.SetWindowSize((int)Width, (int)Height);
                 Settings.Default.Save();
                 m_forceClose = true;

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.IO;
+using System.Xml.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using LR1TrackEditor.Scene;
@@ -13,6 +15,20 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
         private static int s_assertions;
 
         public static void Run()
+        {
+            // Display events save immediately. Keep the harness's own configuration
+            // isolated from subsequent test runs; never touch the editor's settings.
+            string file = Path.Combine(AppContext.BaseDirectory, "LR1TrackEditor.settings.xml");
+            byte[] previous = File.Exists(file) ? File.ReadAllBytes(file) : null;
+            try { RunChecks(); }
+            finally
+            {
+                if (previous == null) File.Delete(file);
+                else File.WriteAllBytes(file, previous);
+            }
+        }
+
+        private static void RunChecks()
         {
             s_assertions = 0;
             // Exercise desktop visibility without creating a graphics device or window.
@@ -164,6 +180,20 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
             Invoke(window, "MenuViewToggle_Click", GetField<MenuItem>(window, "MenuTextureTransparency"), new RoutedEventArgs());
             Check(game.doTextureTransparency && transparency.IsChecked == true && !game.doVertexColors,
                 "view menu restores transparency and synchronizes the general checkbox");
+
+            string settingsFile = Path.Combine(AppContext.BaseDirectory, "LR1TrackEditor.settings.xml");
+            XElement saved = XDocument.Load(settingsFile).Root;
+            Check((bool)saved.Element("doDrawCPB") == game.doDrawCPB && (bool)saved.Element("doDrawGHB") == game.doDrawGHB,
+                "overlapping route controls save their individual mixed layer states immediately");
+            game.cameraPaths = new[] { new CameraPathEntry("camera", Array.Empty<System.Numerics.Vector3>()) };
+            Invoke(window, "TrackCameraPathVisibility", game.cameraPaths[0]);
+            game.cameraPaths[0].Visible = false;
+            saved = XDocument.Load(settingsFile).Root;
+            Check(!(bool)saved.Element("doDrawCameraPath"), "camera binding changes save immediately");
+            Invoke(window, "TrackCameraPathVisibility", new object[] { null });
+            game.cameraPaths[0].Visible = true;
+            saved = XDocument.Load(settingsFile).Root;
+            Check(!(bool)saved.Element("doDrawCameraPath"), "unloaded camera bindings no longer overwrite preferences");
         }
 
         private static void SetField(EditorWindow window, string name, object value) =>

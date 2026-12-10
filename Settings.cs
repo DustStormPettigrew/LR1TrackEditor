@@ -27,6 +27,19 @@ namespace LR1TrackEditor
         public bool doVertexColors { get; set; } = true;
         public string BackgroundColorRgb { get; set; } = "100,149,237";
         public bool doSkybox { get; set; } = true;
+        public bool doDrawPWB { get; set; } = true;
+        public bool doDrawRRB { get; set; } = true;
+        public bool doDrawGHB { get; set; } = true;
+        public bool doDrawSPB { get; set; } = true;
+        public bool doDrawCPB { get; set; } = true;
+        public bool doDrawHZB { get; set; } = true;
+        public bool doDrawEMB { get; set; } = true;
+        public bool doDrawCollision { get; set; } = !IsFirstLaunch;
+        public bool doDrawCheckpointCollision { get; set; } = !IsFirstLaunch;
+        public bool doDrawTriggerCollision { get; set; } = !IsFirstLaunch;
+        public bool doDrawEnvironmentTRB { get; set; } = true;
+        public bool doDrawMainTRB { get; set; } = true;
+        public bool doDrawCameraPath { get; set; } = !IsFirstLaunch;
         public bool AutoloadPowerup { get; set; }
         public bool AutoloadObject { get; set; }
         public bool ShowConsole { get; set; } = true;
@@ -82,8 +95,13 @@ namespace LR1TrackEditor
 
         public void Save()
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
-            string temporaryPath = SettingsPath + ".tmp";
+            Save(SettingsPath);
+        }
+
+        internal void Save(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temporaryPath = path + ".tmp";
             XDocument document = new XDocument(
                 new XElement("settings",
                     Value("doTextures", doTextures),
@@ -94,6 +112,19 @@ namespace LR1TrackEditor
                     Value("doVertexColors", doVertexColors),
                     Value("BackgroundColorRgb", BackgroundColorRgb),
                     Value("doSkybox", doSkybox),
+                    Value("doDrawPWB", doDrawPWB),
+                    Value("doDrawRRB", doDrawRRB),
+                    Value("doDrawGHB", doDrawGHB),
+                    Value("doDrawSPB", doDrawSPB),
+                    Value("doDrawCPB", doDrawCPB),
+                    Value("doDrawHZB", doDrawHZB),
+                    Value("doDrawEMB", doDrawEMB),
+                    Value("doDrawCollision", doDrawCollision),
+                    Value("doDrawCheckpointCollision", doDrawCheckpointCollision),
+                    Value("doDrawTriggerCollision", doDrawTriggerCollision),
+                    Value("doDrawEnvironmentTRB", doDrawEnvironmentTRB),
+                    Value("doDrawMainTRB", doDrawMainTRB),
+                    Value("doDrawCameraPath", doDrawCameraPath),
                     Value("AutoloadPowerup", AutoloadPowerup),
                     Value("AutoloadObject", AutoloadObject),
                     Value("ShowConsole", ShowConsole),
@@ -102,7 +133,7 @@ namespace LR1TrackEditor
                     Value("WindowSize", WindowSize),
                     Value("Setting", Setting)));
             document.Save(temporaryPath);
-            File.Move(temporaryPath, SettingsPath, true);
+            File.Move(temporaryPath, path, true);
         }
 
         private static XElement Value<T>(string name, T value) =>
@@ -110,13 +141,18 @@ namespace LR1TrackEditor
 
         private static Settings Load()
         {
+            return Load(SettingsPath);
+        }
+
+        internal static Settings Load(string path)
+        {
             Settings settings = new Settings();
-            if (!File.Exists(SettingsPath))
+            if (!File.Exists(path))
                 return settings;
 
             try
             {
-                XElement root = XDocument.Load(SettingsPath).Root;
+                XElement root = XDocument.Load(path).Root;
                 if (root == null)
                     return settings;
 
@@ -128,6 +164,19 @@ namespace LR1TrackEditor
                 settings.doVertexColors = Read(root, "doVertexColors", settings.doVertexColors);
                 settings.BackgroundColorRgb = Read(root, "BackgroundColorRgb", settings.BackgroundColorRgb);
                 settings.doSkybox = Read(root, "doSkybox", settings.doSkybox);
+                settings.doDrawPWB = Read(root, "doDrawPWB", settings.doDrawPWB);
+                settings.doDrawRRB = Read(root, "doDrawRRB", settings.doDrawRRB);
+                settings.doDrawGHB = Read(root, "doDrawGHB", settings.doDrawGHB);
+                settings.doDrawSPB = Read(root, "doDrawSPB", settings.doDrawSPB);
+                settings.doDrawCPB = Read(root, "doDrawCPB", settings.doDrawCPB);
+                settings.doDrawHZB = Read(root, "doDrawHZB", settings.doDrawHZB);
+                settings.doDrawEMB = Read(root, "doDrawEMB", settings.doDrawEMB);
+                settings.doDrawCollision = Read(root, "doDrawCollision", settings.doDrawCollision);
+                settings.doDrawCheckpointCollision = Read(root, "doDrawCheckpointCollision", settings.doDrawCheckpointCollision);
+                settings.doDrawTriggerCollision = Read(root, "doDrawTriggerCollision", settings.doDrawTriggerCollision);
+                settings.doDrawEnvironmentTRB = Read(root, "doDrawEnvironmentTRB", settings.doDrawEnvironmentTRB);
+                settings.doDrawMainTRB = Read(root, "doDrawMainTRB", settings.doDrawMainTRB);
+                settings.doDrawCameraPath = Read(root, "doDrawCameraPath", settings.doDrawCameraPath);
                 settings.AutoloadPowerup = Read(root, "AutoloadPowerup", settings.AutoloadPowerup);
                 settings.AutoloadObject = Read(root, "AutoloadObject", settings.AutoloadObject);
                 settings.ShowConsole = Read(root, "ShowConsole", settings.ShowConsole);

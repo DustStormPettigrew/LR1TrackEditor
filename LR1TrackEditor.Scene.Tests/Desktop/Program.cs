@@ -18,6 +18,12 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
         {
             try
             {
+                if (args.Length > 0 && args[0] == "--display-settings-only")
+                {
+                    DisplaySettingsChecks.Run();
+                    RouteVisibilityChecks.Run();
+                    return 0;
+                }
                 if (args.Length > 0 && args[0] == "--material-projection-only")
                 {
                     MaterialProjectionChecks.Run(args.Length > 1 ? args[1] : @"D:\Games\LEGO Racers\GAMEDATA");
@@ -59,6 +65,7 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                     return 0;
                 }
                 TestCameraPathVisibility();
+                DisplaySettingsChecks.Run();
                 ScreenshotShortcutChecks.Run();
                 LoadingThreadChecks.Run();
                 MaterialProjectionChecks.Run(@"D:\Games\LEGO Racers\GAMEDATA");
