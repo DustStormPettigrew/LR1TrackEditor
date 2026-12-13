@@ -43,8 +43,7 @@ namespace LR1TrackEditor
         public void Draw(Model model, ModelPart part, BasicEffect effect, Material material)
         {
             var command = CreateCommand(model, part, effect, material);
-            if (this.collecting && this.TextureTransparencyEnabled && (effect.Alpha < 1f
-                || material?.sourceBlend != null || (effect.TextureEnabled && material?.semitransparent == true)))
+            if (this.collecting && NeedsTranslucentPass(command, material))
             {
                 Vector3 center = model.GetPartCenter(part, effect.World);
                 command.Distance = Vector3.DistanceSquared(this.cameraPosition, center);
@@ -86,8 +85,20 @@ namespace LR1TrackEditor
             command.Quad = quad;
             command.Distance = Vector3.DistanceSquared(this.cameraPosition, new Vector3(center.X, center.Y, center.Z));
             command.Order = this.transparent.Count;
-            if (this.collecting) this.transparent.Add(command);
+            if (this.collecting && NeedsTranslucentPass(command, material)) this.transparent.Add(command);
             else DrawNow(command);
+        }
+
+        private bool NeedsTranslucentPass(DrawPart command, Material material)
+        {
+            if (!this.TextureTransparencyEnabled) return false;
+            // Explicit native blend modes (including additive effects) retain
+            // their blended pass. Color keys alone are binary coverage, so
+            // surviving texels must write depth even within one draw part.
+            return command.Alpha < 1f || material?.sourceBlend != null
+                || (command.VertexColors && !command.UseOpaqueVertexBuffer && command.Model?.hasVertexAlpha == true)
+                || (command.TextureEnabled && (material == null || material.hasFractionalTextureAlpha
+                    || (!material.textureAlphaKnown && material.semitransparent)));
         }
 
         private void DrawNow(DrawPart command)

@@ -351,11 +351,15 @@ namespace LR1TrackEditor
         }
 
         // ── Methods called from game thread → must dispatch to UI thread ──────────
-        public void updateCameraPosition(Microsoft.Xna.Framework.Vector3 position)
+        public void updateCameraPosition(Microsoft.Xna.Framework.Vector3 position, float pitch, float yaw)
         {
             Dispatcher.UIThread.Post(() =>
             {
                 CameraPositionLabel.Text = string.Format(Ci, "Camera: {0:F1}, {1:F1}, {2:F1}", position.X, position.Y, position.Z);
+                // Camera controls store angles in multiples of pi; the view
+                // uses a fixed Z-up vector and therefore has no camera roll.
+                CameraOrientationLabel.Text = string.Format(Ci, "Pitch: {0:F1}°  Yaw: {1:F1}°  Roll: 0.0°",
+                    pitch * 180f, MathF.IEEERemainder(yaw * 180f, 360f));
                 CameraSpeedLabel.Text = string.Format(Ci, "Speed: {0:F2}", InputHandler.flyspeed);
             });
         }

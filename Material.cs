@@ -13,6 +13,8 @@
         public Color ambientcolor = Color.White;
         public byte alpha = 0xff;
         public bool semitransparent = false;
+        public bool textureAlphaKnown;
+        public bool hasFractionalTextureAlpha;
         public bool flipTextureVertically;
         public bool vertexAlphaEnabled = true;
         public MDB_BlendFactor? sourceBlend;
@@ -56,6 +58,8 @@
                 ambientcolor = this.ambientcolor,
                 alpha = this.alpha,
                 semitransparent = this.semitransparent,
+                textureAlphaKnown = this.textureAlphaKnown,
+                hasFractionalTextureAlpha = this.hasFractionalTextureAlpha,
                 flipTextureVertically = this.flipTextureVertically,
                 sourceBlend = this.sourceBlend,
                 destinationBlend = this.destinationBlend,

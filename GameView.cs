@@ -3181,7 +3181,7 @@ using LR1Tools.Scene.Assembly;
             ApplyPendingSurfaceReset();
             m_gameThread.RunPending();
             InputHandler.handleinput(this);
-            this.form.updateCameraPosition(this.cameraPosition);
+            this.form.updateCameraPosition(this.cameraPosition, this.Pitch, this.Yaw);
             Vector3 vector = new Vector3((float)(Math.Sin(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)(Math.Cos(3.1415926535897931 * this.Yaw) * Math.Cos(3.1415926535897931 * this.Pitch)), (float)Math.Sin(3.1415926535897931 * this.Pitch));
             this.basicEffect.View = Matrix.CreateLookAt(this.cameraPosition, this.cameraPosition + vector, new Vector3(0f, 0f, 1f));
             Vector3 vector2 = new Vector3(0f, 0f, -5f + (27f * ((float)Math.Min((double)this.Pitch, 0.18))));

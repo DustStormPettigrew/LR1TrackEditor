@@ -117,12 +117,13 @@ using LR1Tools.Scene.Assembly;
                 using (var fs = File.OpenRead(path))
                     texture = Texture2D.FromStream(gd, fs, null);
                 if (material.flipTextureVertically) FlipTextureVertically(texture);
-                material.semitransparent |= HasTextureAlpha(texture);
                 if (material.hasTransparentColor)
                 {
                     ApplyTransparency(texture, material.transparentColor);
-                    material.semitransparent = true;
                 }
+                var imagePixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
+                texture.GetData(imagePixels);
+                RecordTextureAlpha(material, imagePixels);
                 return texture;
             }
 
@@ -132,8 +133,8 @@ using LR1Tools.Scene.Assembly;
             if (material.hasTransparentColor)
             {
                 ApplyTransparencyToPixels(pixels, material.transparentColor);
-                material.semitransparent = true;
             }
+            RecordTextureAlpha(material, pixels);
             var tex = new Texture2D(gd, w, h);
             tex.SetData(pixels);
             return tex;
@@ -151,11 +152,16 @@ using LR1Tools.Scene.Assembly;
             return pixels;
         }
 
-        private static bool HasTextureAlpha(Texture2D texture)
+        private static void RecordTextureAlpha(Material material, Microsoft.Xna.Framework.Color[] pixels)
         {
-            var pixels = new Microsoft.Xna.Framework.Color[texture.Width * texture.Height];
-            texture.GetData(pixels);
-            return pixels.Any(pixel => pixel.A < 255);
+            material.textureAlphaKnown = true;
+            // Accumulate over animation frames: any fractional frame requires
+            // blending. Binary cutouts can retain depth writes for solid texels.
+            foreach (var pixel in pixels)
+            {
+                material.semitransparent |= pixel.A < 255;
+                material.hasFractionalTextureAlpha |= pixel.A > 0 && pixel.A < 255;
+            }
         }
 
         private static void FlipTextureVertically(Texture2D texture)

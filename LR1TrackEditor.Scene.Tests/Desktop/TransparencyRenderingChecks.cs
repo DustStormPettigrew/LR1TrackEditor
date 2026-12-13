@@ -63,6 +63,9 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                         "color-keyed textures reveal the scene behind their cutouts");
                     Save(target, artifactDirectory, "cutout.png");
 
+                    CheckCutoutSelfOcclusion(device, target, renderer, effect);
+                    CheckReplacementTextureAlpha(device, target, renderer, effect, model, blue);
+
                     Begin(device, target, renderer);
                     Submit(renderer, model, effect, halfRed, -0.2f, true);
                     Submit(renderer, model, effect, halfGreen, -0.5f, true);
@@ -207,6 +210,97 @@ namespace LR1TrackEditor.Scene.Tests.Desktop
                 if (window != IntPtr.Zero) DestroyWindow(window);
                 SetErrorMode(errorMode);
             }
+        }
+
+        private static void CheckCutoutSelfOcclusion(GraphicsDevice device, RenderTarget2D target,
+            SceneModelRenderer renderer, BasicEffect effect)
+        {
+            using var mask = new Texture2D(device, 2, 1);
+            mask.SetData(new[] { Color.Transparent, Color.White });
+            const string course = @"D:\Games\LEGO Racers\GAMEDATA\RACEC2R1";
+            var materials = Loader.loadmaterials(Path.Combine(course, "COMBINED.MDB"), device);
+            Model stacked = CreateQuad(device);
+            stacked.DisposeBuffers();
+            var vertices = new VertexPTC[8];
+            for (int i = 0; i < 4; i++)
+            {
+                VertexPTC front = stacked.verticesC[i];
+                vertices[i] = new VertexPTC(front.Position + new Vector3(0, 0, -0.2f), front.TextureCoordinates, Color.Red);
+                // Far faces are intentionally emitted after the near faces, in
+                // the same draw part. Both use opaque texels on this plane.
+                vertices[i + 4] = new VertexPTC(front.Position + new Vector3(0, 0, -0.8f), new Vector2(1, 0.5f), Color.Lime);
+            }
+            stacked.verticesC = vertices;
+            stacked.numvertices = 8;
+            stacked.indices = new ushort[] { 0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7 };
+            stacked.parts[0].numvertices = 8;
+            stacked.parts[0].numindices = 4;
+            stacked.CreateBuffers(device);
+            try
+            {
+                Material bridge = materials["psbridge"].CloneWithTexture(mask);
+                Check(bridge.hasTransparentColor && bridge.alpha == 255 && bridge.sourceBlend == null
+                    && bridge.textureAlphaKnown && !bridge.hasFractionalTextureAlpha,
+                    "PSBRIDGE is a color-keyed cutout without fractional material opacity");
+                Begin(device, target, renderer);
+                effect.World = Matrix.Identity;
+                effect.Texture = mask;
+                effect.Alpha = 1;
+                effect.VertexColorEnabled = true;
+                renderer.Draw(stacked, stacked.parts[0], effect, bridge);
+                Finish(device, renderer);
+                var pixels = new Color[32 * 16];
+                target.GetData(pixels);
+                Check(pixels[8 * 32 + 8] == Color.Lime && pixels[8 * 32 + 24] == Color.Red,
+                    "PSBRIDGE cutouts retain near-face depth within a single draw part");
+            }
+            finally
+            {
+                stacked.DisposeBuffers();
+                foreach (Material material in materials.Values) material.texture?.Dispose();
+            }
+        }
+
+        private static void CheckReplacementTextureAlpha(GraphicsDevice device, RenderTarget2D target,
+            SceneModelRenderer renderer, BasicEffect effect, Model model, Texture2D background)
+        {
+            const string course = @"D:\Games\LEGO Racers\GAMEDATA\RACEC2R1";
+            string scratch = Path.Combine(Path.GetTempPath(), "lr1-texture-alpha-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch);
+            try
+            {
+                foreach (string extension in new[] { "MDB", "TDB" })
+                    File.Copy(Path.Combine(course, "COMBINED." + extension), Path.Combine(scratch, "COMBINED." + extension));
+                // Replacement images may carry fractional alpha even when the
+                // native material only specifies a binary color key.
+                using (var image = Solid(device, new Color(255, 0, 0, 128)))
+                using (var stream = File.Create(Path.Combine(scratch, "psbridge.BMP")))
+                    image.SaveAsPng(stream, image.Width, image.Height);
+                var materials = Loader.loadmaterials(Path.Combine(scratch, "COMBINED.MDB"), device);
+                try
+                {
+                    Material replacement = materials["psbridge"];
+                    Check(replacement.textureAlphaKnown && replacement.hasFractionalTextureAlpha,
+                        "replacement image alpha is distinguished from native binary cutouts");
+                    Check(replacement.CloneWithTexture(replacement.texture).hasFractionalTextureAlpha,
+                        "animation texture overrides retain fractional alpha coverage");
+                    Begin(device, target, renderer);
+                    effect.VertexColorEnabled = false;
+                    Submit(renderer, model, effect, replacement.texture, -0.2f, true, replacement);
+                    Submit(renderer, model, effect, background, -0.8f, false);
+                    Finish(device, renderer);
+                    var pixels = new Color[32 * 16];
+                    target.GetData(pixels);
+                    Color result = pixels[8 * 32 + 16];
+                    Check(Math.Abs(result.R - 128) <= 2 && Math.Abs(result.B - 127) <= 2,
+                        "fractional replacement textures still blend over geometry submitted later");
+                }
+                finally
+                {
+                    foreach (Material material in materials.Values) material.texture?.Dispose();
+                }
+            }
+            finally { Directory.Delete(scratch, true); }
         }
 
         private static void Begin(GraphicsDevice device, RenderTarget2D target, SceneModelRenderer renderer)

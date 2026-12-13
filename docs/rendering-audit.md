@@ -45,6 +45,12 @@ second native parser or changing game files.
 - Sprite quad construction follows the matched basis: free sprites use negative
   camera up; locked sprites use their supplied axis and project the facing normal
   off that axis. Texture-corner labels do not necessarily identify screen corners.
+- Follow-up on 2026-12-13: RACEC2R1 `PSBRIDGE` uses a binary texture color key
+  without native blending or constant opacity. Deferring it with depth writes
+  disabled allowed later, farther triangles in the same part to overwrite nearer
+  faces. Binary cutout meshes and sprites now retain depth writes for surviving
+  texels; holes are still discarded. Fractional replacement-image alpha, constant
+  opacity, vertex fades and explicit native blends retain the translucent pass.
 
 The new Texture Transparency setting affects texture, material and vertex opacity,
 is independent of Vertex Colors, and is persisted. Disabling it uses opaque color
@@ -60,7 +66,9 @@ output and disables alpha rejection while retaining depth occlusion.
 - `Desktop.exe --transparency-rendering-only [artifact-directory]` checks actual
   framebuffer pixels for straight-alpha layering, native ray opacity with tinting
   disabled, opaque native materials, constant opacity, additive blending, the new
-  display toggle, cutouts, sprite/mesh ordering and depth restoration. It also loads
+  display toggle, cutouts, sprite/mesh ordering and depth restoration. A PSBRIDGE
+  fixture emits overlapping near/far faces in one part using its real loaded material;
+  a fractional replacement-image fixture confirms blending is retained. It also loads
   the real skull texture onto the GPU and verifies its rows and color key.
 - The headless `--billboards-only <GAMEDATA>` checks 135 assembled sprites across
   13 courses, including native free/locked corner fixtures and material animation.

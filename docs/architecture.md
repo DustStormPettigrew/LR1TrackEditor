@@ -97,12 +97,16 @@ to check binding serialization, including explicit zero/zero versus absence.
 
 The material/texture interpretation review is recorded in [rendering-audit.md](rendering-audit.md).
 Textured mesh draws use an alpha-test effect so fully clear texels never write
-depth. `SceneModelRenderer` collects color-keyed/alpha-bearing textures and material
-opacity draws for a common back-to-front pass with sprites, after opaque geometry;
-this pass tests depth but does not write it. Native and replacement bitmap alpha
-are both recognized. The desktop harness's `--transparency-rendering-only` entry
+depth. Binary cutout textures draw with opaque geometry and write depth for surviving
+texels, including occlusion between faces in the same draw part. Texture alpha is
+classified once when native or replacement images load, retaining fractional coverage
+across animation frames. `SceneModelRenderer` collects fractional texture/vertex
+opacity, constant material opacity and explicit native blend modes for a common
+back-to-front pass with translucent sprites; this pass tests depth but does not write
+it. The desktop harness's `--transparency-rendering-only` entry
 point creates a hidden, offscreen graphics fixture and checks actual pixels for
-cutouts, translucent layering, sprite/mesh ordering, normal-bearing vertex layouts,
+PSBRIDGE cutout self-occlusion, fractional replacement images, translucent layering,
+sprite/mesh ordering, normal-bearing vertex layouts,
 and opaque occlusion. It does not launch the editor or alter source game files.
 
 The desktop regression harness also checks the Dark Forest selection crash without creating
